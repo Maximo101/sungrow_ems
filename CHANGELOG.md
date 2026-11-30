@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+- Removed a stray pre-0.2.0 `test_init.py` from `custom_components/sungrow_ems/`.
+
+### Changed (development)
+- Added `tests/test_package.py` to fail if test files or other non-source files appear in `custom_components/sungrow_ems/`.
+- Added a **Documentation** section to `README.md` linking to `docs/ENTITIES_MAP.md`, `docs/ARCHITECTURE.md` and `docs/WRITE_CANDIDATES.md`.
+- Updated `precheck.sh` to keep only generic personal-data patterns in the repository, optionally load extra patterns from an external file, work without a git checkout, and skip the write-safety test with a warning when the test environment is not installed.
+- Refreshed `docs/ARCHITECTURE.md` and `docs/ENTITIES_MAP.md` for v0.2.0.
+
 ## 0.2.0
 
 First GitHub release since 0.1.8: it includes everything in 0.1.9 and 0.1.10 below, which were not published separately.

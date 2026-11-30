@@ -339,6 +339,12 @@ python3 tests/mock_modbus_server.py snapshots/snapshot_SH10RS_<time>.json --spee
 
 Snapshots contain the serial number and IP addresses unless `--redact` is used; don't commit them.
 
+## Documentation
+
+- **[Entities and register map](docs/ENTITIES_MAP.md)** — every entity, the register behind it and its formula.
+- **[Architecture](docs/ARCHITECTURE.md)** — how the integration works, including the write-safety design.
+- **[Write candidates](docs/WRITE_CANDIDATES.md)** — audit of further write registers considered after 0.2.0.
+
 ## Credits
 
 Sungrow EMS started life as a fork of **[sungrow-solarcloud-haos-integration](https://github.com/Cyber40014/sungrow-solarcloud-haos-integration)** by **[@Cyber40014](https://github.com/Cyber40014)**.
