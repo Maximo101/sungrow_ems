@@ -27,7 +27,7 @@
       },
       "reconfigure": {
         "title": "Reconfigure Sungrow EMS",
-        "description": "Change hosts, ports or unit IDs. The inverter serial number must stay the same.",
+        "description": "Change hosts, ports or unit IDs. If the inverter was replaced, you are asked to confirm the new serial number.",
         "data": {
           "inverter_host": "Inverter host",
           "inverter_port": "Inverter port",
@@ -46,6 +46,10 @@
           "ihm_port": "The iHM listens on 502, 503 and 504 and allows ONE connection per port. Default 503. Use 504 while another integration still holds 503.",
           "ihm_device_id": "Fixed at 247 by the iHM protocol. Only change this if Sungrow support tells you to."
         }
+      },
+      "reconfigure_replaced": {
+        "title": "Inverter replaced?",
+        "description": "The inverter at this address has a different serial number.\n\nOld: {old_serial}\nNew: {new_serial} ({model})\n\nSubmit only if you replaced the inverter. The device and all entities are kept, with their history and statistics. Lifetime totals start again from the new inverter's counters. Close this dialog to cancel."
       },
       "pvoutput_account": {
         "title": "PVOutput.org account",
@@ -146,8 +150,7 @@
     },
     "abort": {
       "already_configured": "This inverter is already configured.",
-      "reconfigure_successful": "Sungrow EMS was reconfigured.",
-      "unique_id_mismatch": "That is a different inverter (serial number changed). Add it as a new entry instead."
+      "reconfigure_successful": "Sungrow EMS was reconfigured."
     }
   },
   "options": {
@@ -180,7 +183,7 @@
           "spike_max_jump": "Grid Import/Export Safe ignore a single step larger than this (kWh). Default 50.",
           "spike_max_daily": "Daily Consumption treats a daily import or export above this as corrupt and uses 0 instead. Default 200.",
           "spike_rebaseline_count": "After this many consecutive, consistent out-of-range readings the Safe meters accept the new value instead of holding the old one forever. Default 3.",
-          "control_enabled": "Off by default: the integration only reads. When on, a small set of settings can be written (Backup reserve, iHM energy management mode, EV charger mode, forced charge). Every write is range-checked, rate-limited, skipped when nothing changes and read back to confirm. The next step has the control settings.",
+          "control_enabled": "Off by default: the integration only reads. When on, a small set of settings can be written (Backup reserve, iHM energy management mode, EV charger mode, AC22 charge current, forced charge). Every write is range-checked, rate-limited, skipped when nothing changes and read back to confirm. The next step has the control settings.",
           "pvoutput_enabled": "Upload solar and consumption data to PVOutput.org. When on, the next steps ask for the account, schedule and values."
         }
       },
@@ -420,7 +423,7 @@
         },
         "power_kw": {
           "name": "Charge power",
-          "description": "Charge power in kW (iHM or inverter Compulsory mode). Default: the iHM's charge/discharge upper limit (register 8149)."
+          "description": "Charge power in kW (iHM or inverter Compulsory mode). Default with an iHomeManager: its charge/discharge upper limit (register 8149). Without one: the inverter's battery converter rated power (register 5628); give a value if that reads 0."
         },
         "timeout_minutes": {
           "name": "Time limit",
