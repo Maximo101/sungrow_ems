@@ -1,6 +1,6 @@
 # Sungrow EMS — entity and register map (v0.2.0)
 
-Every entity the integration creates, with the register (or formula) behind it. The four register tables and the block plan were **generated from the v0.2.0 code** (`registers.py`, `sensor_types.py`, `entity.default_entity_id`). The derived, binary, diagnostic and control sections were checked line by line against `derived.py`, `binary_sensor.py`, `sensor.py`, `number.py`, `select.py` and `force_charge.py`. Regenerated 2026-11-30.
+Every entity the integration creates, with the register (or formula) behind it. The four register tables and the block plan were **generated from the v0.2.0 code** (`registers.py`, `sensor_types.py`, `entity.default_entity_id`). The derived, binary, diagnostic and control sections were checked line by line against `derived.py`, `binary_sensor.py`, `sensor.py`, `number.py`, `select.py` and `force_charge.py`. Regenerated 2026-11-30; checked again against the code on 2026-12-04 (every row matched).
 
 Supersedes the v0.1.10 map. What changed in 0.2.0:
 - **Daily consumption** is now the AC energy balance `PV + import − export − 13040 + 13026` (no efficiency factor). The v0.1.10 formula subtracted only PV charging (13012) and multiplied discharge by 0.85.
@@ -8,7 +8,7 @@ Supersedes the v0.1.10 map. What changed in 0.2.0:
 - **Daily battery charge from grid** never decreases within a local day (no 0.1 kWh flicker).
 - Option `discharge_efficiency` removed (config entry migration 1.3 → 1.4).
 - **Control entities** (opt-in, off by default): Backup reserve, Energy management mode, EV charger mode, EV charge current, Force charge state. See *Control entities* below.
-- **Model profiles** (`profiles.py`): on a three-phase model (SH20T) the phase B/C sensors are enabled once, the MPPT 4 block is skipped and 13039 is not published.
+- **Model profiles** (`profiles.py`): on a three-phase model (for example the SH20T) the phase B/C sensors are enabled once, the MPPT 4 block is skipped on every model with fewer than 4 MPPTs, and 13039 is not published on the families that don't have it. See *Model profiles* below.
 - No register sensors were added, removed or renamed: all register keys, entity IDs and defaults are the same as in v0.1.10.
 
 ## Counts
@@ -30,7 +30,7 @@ With **Enable control** on, add: *Backup reserve* (number) and *Force charge sta
 - **Name**: the tables give the entity name. Home Assistant shows `<device name> <entity name>`, e.g. *SH10RS Daily PV generation*, *iHM Battery SoC* (`_attr_has_entity_name = True`). The inverter device is named after its model (IR 5000), falling back to "Inverter" until the model is read or if the code is unknown. On an SH20T the inverter's names start with "SH20T".
 - **Register**: `IR` = input register (FC04), `HR` = holding register (FC03). Holding registers in these tables are **read only**; the few that can be written with control on are listed under *Control entities*. The address is the **documented 1-based** address from the PDF; `registers.to_wire()` subtracts 1 on the wire. 32-bit values are **low word first**. `×n` is the scale factor applied to the raw value.
 - **Unit**: the unit Home Assistant shows. iHM power registers are sent in kW and published in **W** (value × 1000, `Kind.IHM_POWER`). Rated/limit values on the iHM (`Kind.IHM_POWER_RATING`) are native W with a suggested display unit of kW, so they show as kW.
-- **Default**: on = enabled by default. `·diag` = entity category diagnostic. "off (iHM) / on (no iHM)" = meter-dependent register (`sensor_types.METER_DEPENDENT_KEYS`, marked ⓜ), switched off by `sensor.py` only when an iHM is configured. Phase B/C sensors (`profiles.THREE_PHASE_KEYS`) are off by default and enabled once on a three-phase model.
+- **Default**: on = enabled by default. `·diag` = entity category diagnostic. "off (iHM) / on (no iHM)" = meter-dependent register (`sensor_types.METER_DEPENDENT_KEYS`, marked ⓜ), switched off by `sensor.py` only when an iHM is configured. Phase B/C sensors (`profiles.THREE_PHASE_KEYS`) are off by default on a single-phase model. On a three-phase model a new install creates them enabled, and an existing install enables them once (`three_phase_entities_enabled`).
 - **Source**: *INV V1.1.17* = Communication Protocol of Residential and Small Industrial Hybrid Inverter V1.1.17 (2026-09-30), SH8.0-10RS series. *iHM V1.0.2* = iHM Communication Protocol V1.0.2 (2026-01-21). *Community ⚠* = `verified=False` in `registers.py` (not in either PDF, or not reliable on the SH10RS).
 - **Invalid readings**: sentinels (U16 0xFFFF, S16 0x7FFF, U32 0xFFFFFFFF, S32 0x7FFFFFFF, empty UTF-8) and values outside `valid_min`/`valid_max` are never published. The coordinator keeps the last good value and drops the key after `failure_threshold` invalid polls in a row. Keys in the model profile's `unsupported_keys` are never published.
 
@@ -304,7 +304,7 @@ Created only while **Enable control** is on (options → *Enable control (advanc
 | `backup_reserve_soc_control` | `number.sungrow_ems_inverter_backup_reserve` | number (box, step 1 %) | config | inverter HR 13100 U16 (`backup_reserve_soc`, cooldown 30 s, 24/day) | `mb_backup_reserve_soc` | Min SoC (13059) … 100 % | Attribute `min_soc`. Also action `sungrow_ems.set_backup_reserve` |
 | `ihm_ems_mode_control` | `select.sungrow_ems_ihomemanager_energy_management_mode` | select | config | iHM HR 8024 U16 (`ihm_ems_mode`) | `ihm_ems_mode` | Self-consumption (1), Forced mode (5) | iHM only. AI mode / Time plan have no documented code and show as `unknown` with `raw_code` and `raw_hex` attributes; VPP (4) is never offered |
 | `ihm_charger_mode_control` | `select.sungrow_ems_ihomemanager_ev_charger_mode` | select | config | iHM HR 8048 U16 (`ihm_charger_mode`, evidence FIELD) | `ihm_charger_mode` | Fast charging (0xA4), ECO & fast charging (0xA5), ECO & economic charging (0xA6), Time plan (0xA7, needs *Allow unverified writes*) | iHM only |
-| `ac22_charge_current_control` | `number.sungrow_ems_ihomemanager_ev_charge_current` | number (box, step 0.1 A) | — | AC22 HR 21203 U16 ×0.1 A (`ac22_charge_current`, cooldown 15 s, 200/day, **unverified**) | read directly from the AC22 every 300 s | 6.0 A … rated current IR 21263 (fallback 32 A) | Created when an AC22 unit ID is set (`ac22_unit` > 0); writes also need *Allow unverified writes*. Reached on the inverter's WiNet-S socket with the AC22's unit ID. Attached to the iHM device when there is one. Attribute `unit_id` |
+| `ac22_charge_current_control` | `number.sungrow_ems_ihomemanager_ev_charge_current` | number (box, step 0.1 A) | — | AC22 HR 21203 U16 ×0.1 A (`ac22_charge_current`, cooldown 15 s, 200/day, **unverified**) | read directly from the AC22 every 300 s | 6.0 A … rated current IR 21263 (fallback 32 A) | Created when an AC22 unit ID is set (`ac22_unit` > 0); writes also need *Allow unverified writes*. Reached on the inverter's WiNet-S socket with the AC22's unit ID. Attached to the iHM device when there is one; without an iHM it is `number.sungrow_ems_inverter_ev_charge_current` on the inverter device. No entity category (unlike the other controls). Attributes `rated_current`, `unit_id`, `approx_power_w`, `verified` |
 | `force_charge_state` | `sensor.sungrow_ems_ihomemanager_force_charge_state` (inverter device without an iHM: `sensor.sungrow_ems_inverter_force_charge_state`) | sensor (enum) | diagnostic | — | local state machine | `idle` / `charging` / `target_reached` / `aborted` | Always available. Attributes: `reason`, `ended`, and while/after a session `method`, `target_soc`, `power_kw`, `started`, `deadline`, `start_soc`, `previous_settings`, `restore_pending` |
 
 Forced charge (actions `force_charge_start` / `force_charge_cancel`, `force_charge.py`) writes, depending on `method`:
@@ -334,6 +334,23 @@ Forced charge (actions `force_charge_start` / `force_charge_cancel`, `force_char
 
 Unknown device type codes get a cautious profile with **no write targets**. MG5-12RL / SH3-10RL also drop `mb_drm_state`, `mb_feed_in_limitation_ratio`, `mb_active_power_limitation`, `mb_active_power_limit_ratio`.
 
+All families from protocol Table 10, as `profile_for()` builds them:
+
+| Family | Phases | MPPTs | Skipped blocks | Unsupported keys |
+|---|---|---|---|---|
+| SH3.0-6.0RS | 1 | 2 | `inv_mppt4` | — |
+| SH8.0-10RS | 1 | 4 | — | — |
+| SH5.0-10RT | 3 | 2 | `inv_mppt4` | — |
+| SH5-25T | 3 | 2 (SH5T–SH12T), 3 (SH15T–SH25T) | `inv_mppt4` | `mb_battery_capacity_13039` |
+| MG5-12RL | 1 | 2 or 3 | `inv_mppt4` | 13039, `mb_drm_state`, 13088–13090 |
+| SH3-10RL | 1 | 2 or 3 | `inv_mppt4` | 13039, `mb_drm_state`, 13088–13090 |
+| SH50-125CX | 3 | 10 | — | — |
+| MG10-25TL | 3 | 3 | `inv_mppt4` | 13039 |
+
+Phases come from the family (IR 5002 is not used). Every known family gets the same inverter write targets (13100, 13050–13052); 13050–13052 are only used by the `inverter_compulsory` forced charge, which is refused when an iHM is configured.
+
+*(Next release)* The profile follows IR 5000 while Home Assistant runs. When the model changes (inverter swapped on the same address), the last values of skipped blocks and unsupported keys are cleared once, so those sensors show unavailable instead of the old inverter's readings (`SungrowEmsCoordinator._apply_profile`).
+
 ## Field quirks recorded in the code
 
 | Register | Quirk | Where |
@@ -347,9 +364,9 @@ Unknown device type codes get a cautious profile with **no write targets**. MG5-
 | IR 13021 / 13022 | Table says U16; V1.1.17 remark: S16 on SH8.0-10RS | register note |
 | IR 13039 | 0.1 kWh per spec (SunGather used 0.01 for SH6.0RS); not listed for SH-T | register note, profile |
 | IR 5214 | Sign used: + discharge, − charge (note says confirm against 13001 bits) | register note |
-| IR 5628 | Reads 0 on this SH10RS (valid but useless); only bounds `inverter_compulsory` | — |
-| HR 13088, 13089, 13090, 33042 | Invalid on every read on this SH10RS (`invalid_streak` 528 over ~44 h). Candidates for the SH_RS profile's `unsupported_keys` | backlog |
-| iHM HR 8052 | Fails validation every 60 s while active power limitation (8051) is off; harmless | backlog |
+| IR 5628 | Reads 0 on the reference SH10RS (valid but useless); only bounds `inverter_compulsory` | — |
+| HR 13088, 13089, 13090, 33042 | Invalid on every read on the reference SH10RS (`invalid_streak` 528 over ~44 h). Candidates for the SH_RS profile's `unsupported_keys` | planned |
+| iHM HR 8052 | Fails validation every 60 s while active power limitation (8051) is off; harmless | planned |
 | iHM IR 8557 | Meter voltage C mirrors A (and B reads 0.1) on a single-phase site | — |
 
 ## Not read (protocol V1.1.17)
@@ -359,11 +376,11 @@ Unknown device type codes get a cautious profile with **no write targets**. MG5-
 | IR 4950–4951 | Protocol No.: *Reserved* since V1.1.7. Entity `mb_protocol_number` removed in 0.1.9 (`derived.REMOVED_KEYS` deletes it from the registry) |
 | IR 5117–5133 | MPPT 5–10: SH50~125CX only |
 | IR 13200–13207 | Channel 2 meter: not supported on SH3.0-10RS; supported on SH-T (readback candidate) |
-| IR 13250–13294 | Firmware info: the PDF says not supported on SH3.0-10RS, but this site's unit answers 13250/13265. Backlog (plan A3) |
-| IR 10741–10749 (unit 2) | Battery pack via WiNet-S. Backlog, blocked until unit 2 is confirmed as the battery |
-| IR 21216–21322 (AC22 unit) | AC22E device. Backlog, blocked until the unit ID is known (only 21203 / 21263 are used, by control) |
+| IR 13250–13294 | Firmware info: the PDF says not supported on SH3.0-10RS, but the reference SH10RS answers 13250/13265. Planned |
+| IR 10741–10749 (unit 2) | Battery pack via WiNet-S. Planned, blocked until unit 2 is confirmed as the battery |
+| IR 21216–21322 (AC22 unit) | AC22E device. Planned, blocked until the unit ID is known (only 21203 / 21263 are used, by control) |
 | HR 13001 | DO configuration: not supported on SH3.0-10RS; supported on SH-T |
 | HR 13017 | Forced startup under low SoC: a one-shot command; nothing useful to read |
 | HR 13018 | PV power limitation: SH-T series only |
 | HR 13002–13016, 33274 | Load control: needs the DO port |
-| HR 33208–33219 | Forced charging schedule: not read yet (plan A4). Use the Table 4 numbering; Table 9 in §3.5 is shifted by one row |
+| HR 33208–33219 | Forced charging schedule: not read yet (planned). Use the Table 4 numbering; Table 9 in §3.5 is shifted by one row |

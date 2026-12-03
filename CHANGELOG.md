@@ -2,14 +2,26 @@
 
 ## Unreleased
 
+### Added
+- **Reconfigure after an inverter swap.** If **Reconfigure** finds a different serial number, it asks you to confirm that the inverter was replaced. The entry, the device and every entity are kept, with their history and statistics. The device page then shows the new model and serial. Before, a new serial was refused.
+
 ### Fixed
 - Removed a stray pre-0.2.0 `test_init.py` from `custom_components/sungrow_ems/`.
+- **Reconfigure** no longer forgets that the phase B/C sensors were already enabled once, so it no longer turns them back on after you disabled them.
+- **Inverter swapped while Home Assistant runs.** When the model changes (for example SH10RS to SH20T), blocks the new model does not have are no longer reported as stale, and their old readings (MPPT 4) and the new model's unsupported values are cleared. Those sensors show unavailable instead of the old inverter's values. Before, this needed a restart.
+
+### Changed
+- Clearer wording in the options and actions: *Enable control* now lists the AC22 charge current, and *Start forced charge* explains the default charge power without an iHomeManager (the inverter's battery converter rated power, 5628).
+
+### Documentation
+- Full documentation check against the code. README: install steps for both the built-in Marketplace (Home Assistant 2026.11+) and HACS (2026.10), fixed configuration table, option ranges, forced-charge defaults, PVOutput details, the full list of meter sensors disabled behind an iHM, test count (180). ENTITIES_MAP: model profiles for every inverter family. ARCHITECTURE: corrected how restores affect the write cooldown and budget. WRITE_CANDIDATES: out-of-date steps removed. Site-specific details removed from the public docs.
 
 ### Changed (development)
 - Added `tests/test_package.py` to fail if test files or other non-source files appear in `custom_components/sungrow_ems/`.
 - Added a **Documentation** section to `README.md` linking to `docs/ENTITIES_MAP.md`, `docs/ARCHITECTURE.md` and `docs/WRITE_CANDIDATES.md`.
 - Updated `precheck.sh` to keep only generic personal-data patterns in the repository, optionally load extra patterns from an external file, work without a git checkout, and skip the write-safety test with a warning when the test environment is not installed.
 - Refreshed `docs/ARCHITECTURE.md` and `docs/ENTITIES_MAP.md` for v0.2.0.
+- Added `tests/test_inverter_swap.py`: an end-to-end SH10RS → SH20T swap against the mock Modbus server (restart and no-restart cases). `tests/snapshot_factory.py` can now set the serial and lifetime counters.
 
 ## 0.2.0
 
@@ -76,6 +88,7 @@ Control is **opt-in** (options → *Enable control (advanced)*, off by default).
 - v7–v12 no longer take Sungrow EMS values from a list; earlier mappings there are dropped (pick the entities instead).
 - **Time until fully charged / discharged show hours and minutes** (e.g. *7h 27m*). They are now text sensors, with `minutes` and `finishes_at` attributes; Home Assistant may offer to delete their old long-term statistics.
 - **iHomeManager Device type is now Model** and shows *iHomeManager* (register 8000, fixed code 0x072A) instead of the raw code. The entity ID is unchanged.
+- **Shorter device and entity names.** The devices are now called after the inverter model (for example *SH10RS*, or *Inverter* while the model is unknown) and *iHM*, and Home Assistant puts the device name in front of each entity name. The " (iHM)" tag from 0.1.7 is gone: *Battery SoC (iHM)* is now shown as *iHM Battery SoC*. Entity IDs and unique IDs are unchanged.
 
 ### Fixed
 - *Battery current (13021)* and *Battery power (13022)* dropped readings of −0.1 A / −1 W. Protocol V1.1.17 confirms these registers are signed (S16) on the SH8.0-10RS, so 0xFFFF is −1, not "no data".
@@ -147,4 +160,4 @@ No entity IDs or unique IDs changed.
 
 ## 0.1.4
 
-First public beta. See `RELEASE_NOTES_v0.1.4.md`.
+First public beta. See the [0.1.4 release on GitHub](https://github.com/Maximo101/sungrow_ems/releases).

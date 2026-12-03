@@ -11,7 +11,7 @@ flowchart LR
     subgraph Site["Site network (100 % local)"]
         INV["SH10RS inverter<br/>via WiNet-S<br/>TCP 502, unit 1"]
         IHM["iHomeManager<br/>TCP 503, unit 247<br/>(1 socket per port)"]
-        AC22["AC22 EV charger<br/>(own unit behind the WiNet-S)"] --- IHM
+        AC22["AC22 EV charger<br/>(status via the iHM;<br/>current setpoint via its own<br/>unit behind the WiNet-S)"] --- IHM
         BAT["Battery SBR192 ×2"] --- INV
         IHM -. "controls inverter<br/>(External EMS, 13050 = 3)" .-> INV
     end
@@ -207,7 +207,7 @@ All state is in memory on the event loop, except what restore-state entities and
 | Force charge timeout | `async_call_later` | session time limit (default 240 min) | Plus a check on every coordinator update |
 | Restore retry | `async_call_later` | 60 s | Only while a restore failed (device offline) |
 | Midnight roll | `async_track_time_change(hour=0, minute=0, second=0)` | daily | Daily meters reset |
-| PVOutput live / daily | `async_track_time_change` | 5/10/15 min / daily | |
+| PVOutput live / daily | `async_track_time_change` | 5/10/15 min (or, under *Auto*, the system's Status Interval when it divides 60) / daily | |
 | Block refresh | `Block.refresh_interval` in `_due_blocks` | None / 60 / 300 / 3600 s | A failed slow block is retried on the next poll |
 
 ## 7. Write path (control, opt-in)
@@ -234,7 +234,7 @@ sequenceDiagram
         W->>H: async_write_holding (FC06 1 word / FC16 2 words)
         H->>D: write
         W->>W: sleep readback_delay (2 s)
-        W->>H: async_read_raw (FC03), twice if needed
+        W->>H: async_read_raw (FC03); if it differs, again after 4 s
         alt matches
             W->>Co: on_written → async_apply_write(read_key, raw)
             W-->>C: WriteResult(changed=True, verified=True)
@@ -289,7 +289,7 @@ The Connection binary sensor goes off exactly when the coordinator raises `Updat
 | iHM: one TCP connection per port, ≥ 1000 ms between requests, unit 247 | iHM §1, §1.2 | pacing (writes too), no auto-reconnect, probe reuses socket |
 | Input and holding tables reuse addresses (13050 …) | INV | words kept per table |
 | Model differences (phases, MPPTs, unsupported registers) by device type code | INV Table 10 and Table 3/4 remarks | `profiles.profile_for`: SH10RS 1 phase / 4 MPPT; SH20T 3 phase / 3 MPPT (MPPT4 skipped, 13039 unsupported, phase B/C enabled once) |
-| Behind an iHM the inverter runs External EMS (13050 = 3) | site, plan B2 | inverter 13050–13052 never written when an iHM is configured |
+| Behind an iHM the inverter runs External EMS (13050 = 3) | field observation | inverter 13050–13052 never written when an iHM is configured: `ForceChargeManager.async_start` refuses `inverter_compulsory`, and no entity writes them (the allowlist itself allows them for every known model) |
 | iHM 8024: 1 Self-consumption, 5 Compulsory (app "Forced mode"); 4 VPP needs a heartbeat | iHM Table 4, §3.3.1 | VPP not allowed; AI mode / Time plan codes unknown, select shows `unknown` with `raw_code` / `raw_hex` attributes |
 | iHM 8048 codes 0xA4–0xA7 on SV930.001.00.P014 | site reads 2026-11-15 | Fast / ECO & fast / ECO & economic writable; 0xA7 needs "Allow unverified" |
 | Backup reserve: on grid, SoC below it is emergency-charged up to it | INV §3.3.2 | `method: reserve` forced charge; the inverter holds the level itself |
@@ -299,7 +299,7 @@ The Connection binary sensor goes off exactly when the coordinator raises `Updat
 | Reported SoC runs 0 % at Min SoC to 100 % at Max SoC | observed | `battery_energy()` scales capacity by the SoC window |
 | Off grid = running state exactly 0x1000 | INV Appendix 2 | never a bitmask |
 | WiNet-S may repeat cached values for ~2 min | observed | `seconds_since_value_change` on the poll status sensor |
-| A second Modbus client on the same WiNet-S causes timeouts and rejections | observed (mkaiser alongside) | transient-rejection logic; stop other clients before write tests |
+| A second Modbus client on the same WiNet-S causes timeouts and rejections | observed (another Modbus integration alongside) | transient-rejection logic; stop other clients before write tests |
 
 ## 10. Data schemas
 
@@ -331,17 +331,16 @@ Unique ID: `{entry_id}_{key}_ems`. Device identifier: `(sungrow_ems, f"{entry.un
 
 Ordered by impact. Items resolved in the final 0.2.0 are kept struck through for history.
 
-1. **Control is untested on hardware.** Every write path is covered by tests (fake client, in-memory hub, and the real pymodbus client against the mock server), but the plan B1 hardware tests (T1–T4) have not been run. In particular: whether iHM Compulsory mode (8024 = 5) charges from grid at 8026 kW behind this firmware, how fast the reserve method charges, and whether writing 8048 = 0xA7 restores the app's time plan.
+1. **Control is untested on hardware.** Every write path is covered by tests (fake client, in-memory hub, and the real pymodbus client against the mock server), but the planned hardware tests (Backup reserve change, hold and restore; forced charge) have not been run. In particular: whether iHM Compulsory mode (8024 = 5) charges from grid at 8026 kW behind this firmware, how fast the reserve method charges, and whether writing 8048 = 0xA7 restores the app's time plan.
 2. **iHM 8024 codes for the app's AI mode and Time plan are unknown.** They show as `unknown` with `raw_code` and `raw_hex` attributes; a forced charge refuses to start from an unmapped mode unless "Allow unverified writes" is on.
 3. ~~Daily consumption formula under validation~~ — **resolved in 0.2.0**: `pv + import − export − 13040 + 13026`, no efficiency (validated within 1–2 % of the iHM load integral, 19–20 Nov 2026).
 4. ~~`discharge_efficiency` option obsolete~~ — **resolved in 0.2.0**: removed by the 1.3 → 1.4 migration.
 5. ~~`daily_battery_charge_from_grid` flickers by 0.1 kWh~~ — **resolved in 0.2.0**: never decreases within a day (`DerivedEngine._grid_charge_max`).
-6. **Inverter replacement**: `async_step_reconfigure` calls `_abort_if_unique_id_mismatch`, so changing host/port after the SH20T swap fails. Lifetime counters restart near 0. The model profile handles the read differences.
-7. **Write budgets are in memory**: the 24 h budget restarts with Home Assistant. Restores never consume the cooldown.
+6. **Inverter replacement**: on the same host and port no action is needed: after a restart the device registry shows the new model and serial, entity unique IDs are unchanged, and the lifetime counters (`total_increasing`) drop to the new inverter's values, which Home Assistant's statistics treat as a meter reset (`tests/test_inverter_swap.py`). On a new address, **Reconfigure** asks for an explicit "inverter replaced" confirmation (`reconfigure_replaced` step) and keeps the entry unique ID (the first inverter's serial). A swap *without* a restart is handled too: when the profile changes, `SungrowEmsCoordinator._apply_profile` clears the fail streak of blocks the new profile skips and drops the last values of `ModelProfile.excluded_keys` (skipped blocks plus unsupported keys). Only the first poll after the change reads MPPT 4 with the old profile (one transient rejection).
+7. **Write budgets are in memory**: the 24 h budget restarts with Home Assistant. Restores skip the cooldown and budget checks, but they are still recorded: a restore starts a new cooldown and counts towards the 24 h budget of later normal writes.
 8. **`PowerAverager` is sample-weighted, not time-weighted**; small effect on the time estimates.
 9. **Single-phase assumptions left**: PVOutput v6 uses phase A voltage; iHM meter phase B/C sensors stay disabled by default. Inverter phase B/C are handled by the profile.
 10. **`mb_battery_power` sign** still carries a "confirm against 13001 bits" note in `registers.py`.
 11. **iHM 8052 validation noise** while 8051 is off.
-12. **Repo hygiene (remote)**: local `GITHUB/` has a single `LICENSE` file and no `RELEASE_NOTES_v0.1.8.md`; MIT vs Apache-2.0 (upstream fork) remains undecided, and GitHub should be checked for duplicate `LICENSE.txt` or deleted files.
-13. **Test environment vs target**: `hacs.json` requires HA 2026.10.0, but the test install resolves HA 2026.2.3 on Python 3.13.
-14. **Block abort order**: a connection error in one block skips every later block of that cycle; the order in `_BLOCK_SPECS` decides which values go stale first.
+12. **Deprecated device registry lookup**: `coordinator.py` uses `device_registry.async_get_device`, which Home Assistant 2026.10 deprecates (a warning in the log; it stops working in 2027.8). Two test helpers use it too, so four tests fail on HA 2026.10.4.
+13. **Block abort order**: a connection error in one block skips every later block of that cycle; the order in `_BLOCK_SPECS` decides which values go stale first.

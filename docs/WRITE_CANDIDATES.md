@@ -4,22 +4,22 @@ Audit of further write registers, checked against *Hybrid Inverter Protocol V1.1
 
 Behind an iHomeManager the iHM owns the inverter (13050 reads 3, External EMS). Inverter EMS and charge registers must not be written then: the iHM equivalents are the ones to use. Inverter **settings** (SoC limits, reserve, power caps) are still the inverter's own.
 
-**Rating:** value is what it would add to this site; risk covers wear, lock-out and the chance of a wrong effect. Every candidate would go through `SafeWriter` and need its own row in `tests/test_write_safety.py`.
+**Rating:** value is what it would add to a typical home system with an iHM; risk covers wear, lock-out and the chance of a wrong effect. Every candidate would go through `SafeWriter` and need its own row in `tests/test_write_safety.py`.
 
 ## Candidates
 
 | # | Candidate | Register(s) | Type · scale · range | Value | Risk | SHxxRS | SH20T | Recommendation |
 |---|---|---|---|---|---|---|---|---|
 | 1 | **Forced discharge** | iHM 8025 = 0xBB with 8024 = 5, 8026 kW · inverter 13051 = 0xBB (no iHM) | U16 code; 8026 U32 ×0.1 kW, 0…8149 | High (export at peak price, VPP-style) | Medium: drains to Min SoC, export capped by the feed-in limit | Documented | Documented | **Next.** Reuse the force-charge session/restore machinery with a floor of max(Min SoC, reserve) and a time limit. Add 0xBB to `ihm_charge_command` only through that path |
-| 2 | **Export limit / zero export** | iHM 8028 On/Off, 8031 ratio · inverter 13087, 13088, 13074, 31222 | 8028 U16 0xAA/0x55 (PDF says 1/0; firmware uses 0x55); 8031 **S16** ×0.1 %, 0–1000; 13074 U16 W; 31222 U16 ×0.01 kW | High (negative feed-in prices) | **High:** 8031 = 0 with 8028 On cuts export to 0; the ratio base is probably *total rated active power* (8145, listed beside it in [IHM] Table 5) but not stated | Via iHM | Via iHM | Add as a switch that refuses On while 8031 = 0 unless "zero export" is chosen explicitly. Confirm the ratio base with a daytime test first (30 % → watch export). Never try to raise export above the app's 5 kW limit |
+| 2 | **Export limit / zero export** | iHM 8028 On/Off, 8031 ratio · inverter 13087, 13088, 13074, 31222 | 8028 U16 0xAA/0x55 (PDF says 1/0; firmware uses 0x55); 8031 **S16** ×0.1 %, 0–1000; 13074 U16 W; 31222 U16 ×0.01 kW | High (negative feed-in prices) | **High:** 8031 = 0 with 8028 On cuts export to 0; the ratio base is probably *total rated active power* (8145, listed beside it in [IHM] Table 5) but not stated | Via iHM | Via iHM | Add as a switch that refuses On while 8031 = 0 unless "zero export" is chosen explicitly. Confirm the ratio base with a daytime test first (30 % → watch export). Never try to raise export above the export limit set in the app |
 | 3 | **Max charge / discharge power** | inverter 33047, 33048 | U16 ×0.01 kW | Medium (slow grid charging, battery care) | Low–medium: EEPROM; interplay with iHM 8151/8153 unknown | Documented | Documented | Add with a low daily budget (≤ 12) after checking that the iHM respects it. Bounds: 0…BDC rated power (5628) |
 | 4 | **PV power limitation** | inverter 13018 | U16 0xAA limit / 0x55 allow | Medium (curtail PV at negative prices) | Low | **Not supported** | **SH-T only** | Add for SH-T only (`profiles.py` write gate by family). Test what "limit" means (to load? to zero?) before exposing |
 | 5 | **Min / Max SoC** | inverter 13059, 13058 | U16 ×0.1 %; Min 0–50, Max 50–100 | Medium (battery care, seasonal) | Medium: EEPROM; usable-energy maths and the reserve depend on them | Documented | Documented | Add with cross-checks: Min ≤ reserve ≤ Max, and a daily budget of a few writes |
-| 6 | **Forced-charging schedule** | inverter 33208–33219 (use **Table 4** numbering; Table 9 is shifted by one row) | U16 each: enable 0xAA/0x55, days 0/1, h/m, target SoC % | Medium (the 11:00–14:00 free window could live in HA) | Medium: 12 registers; may be ignored while the iHM runs External EMS; can clash with the app's time plan | Documented | Documented | Readback first (plan A4). Write only after a test shows it acts behind the iHM |
+| 6 | **Forced-charging schedule** | inverter 33208–33219 (use **Table 4** numbering; Table 9 is shifted by one row) | U16 each: enable 0xAA/0x55, days 0/1, h/m, target SoC % | Medium (a fixed cheap-tariff charge window could live in HA) | Medium: 12 registers; may be ignored while the iHM runs External EMS; can clash with the app's time plan | Documented | Documented | Readback first. Write only after a test shows it acts behind the iHM |
 | 7 | **Active power limit** (AC port) | iHM 8051/8052 · inverter 13089/13090 | 0xAA/0x55; U16 ×0.1 %, 0–1000 | Low–medium | Medium: 0 % stops output | Documented | Documented | Later, same guard as #2 |
 | 8 | **AC22 phase mode (1P/3P)** | AC22 HR 21204 (setpoint), IR 21270 (actual) | U16 code (community map) | Medium on SH20T (PV-surplus charging from 1.4 kW) | Medium: unverified; the iHM may override it | n/a | Useful | Read 21270 and 21204 for a week first; add as unverified |
 | 9 | **AC22 enable / start-stop** | AC22 HR 21211, 21212 | U16 code (community map) | Medium | Medium: unverified; iHM interaction | — | — | Only after #8 and a confirmed unit ID |
-| 10 | **iHM charger enable / grid draw** | iHM 8049, 8050 | U16 0xAA/0x55; 8050 only in Eco mode | Unknown | Medium | Read "Disable" in every mode | — | Hold: meaning unclear on SV930.001.00.P014. Test one write with the app open |
+| 10 | **iHM charger enable / grid draw** | iHM 8049, 8050 | U16 0xAA/0x55; 8050 only in Eco mode | Unknown | Medium | Read "Disable" in nearly every mode (8049 read "Enable" once) | — | Hold: meaning unclear on SV930.001.00.P014. Test one write with the app open |
 | 11 | **Load control (DO relay)** | inverter 13001–13016, 33274 | U16 codes, times, W | Low here | Low | **13001 not supported on SH3.0-10RS** | Supported | SH-T only, if a relay load is wired |
 | 12 | **Forced start-up at low SoC** | inverter 13017 | U16 0xAA | Low (night standby after a blackout) | Low | Documented | Documented | Optional button, write-only command |
 | 13 | **External EMS / VPP** | iHM 8024 = 4 + heartbeat 8033 · inverter 13050 = 3/4 + 13080 | U16; heartbeat 0–1000 s | High (full local dispatch) | **High:** needs a heartbeat loop; falls back to self-consumption when HA stops | — | — | Not now. Would need its own heartbeat task and design |
@@ -38,11 +38,11 @@ Behind an iHomeManager the iHM owns the inverter (13050 reads 3, External EMS). 
 | 13039 battery capacity | supported | not listed | Not published on SH-T; capacity from iHM 8147 |
 | 13021 / 13022 battery current / power | S16 (RS remark) | U16 per table | Sign handling may differ; 5214 / 5631 stay primary |
 | 13200–13207 channel 2 meter | not supported | supported | Readback candidate |
-| 13250–13294 firmware strings | "not supported" (this unit answers anyway) | supported | Readback candidate (plan A3) |
+| 13250–13294 firmware strings | "not supported" (the reference SH10RS answers anyway) | supported | Readback candidate |
 | 33208–33219 forced-charging schedule | supported | supported | Same registers on both |
 
 ## Before any of these on the new inverter
 
-1. Run `scripts/dump_registers.py --redact` on the SH10RS before Thursday, and again on the SH20T once it is commissioned. Diff the two snapshots for 13050–13100, 33042–33219 and the refused ranges.
-2. Keep control off for the first days on the SH20T; check `unsupported_spans` and `invalid_streak` in diagnostics.
-3. Repeat hardware tests T1–T4 (plan B1) for the Backup reserve on the SH20T before relying on `method: reserve`.
+1. Take a `scripts/dump_registers.py --redact` snapshot before and after any inverter change. Diff the snapshots for 13050–13100, 33042–33219 and the refused ranges.
+2. Keep control off for the first days on a new inverter; check `unsupported_spans` and `invalid_streak` in diagnostics.
+3. Repeat the Backup reserve hardware tests (raise, hold, restore, reserve above the SoC) on the new inverter before relying on `method: reserve`.

@@ -67,7 +67,7 @@ Only these settings can be written, and only within their documented ranges:
 | *Backup reserve* (number), action `sungrow_ems.set_backup_reserve` | inverter HR 13100 | Min SoC … 100 %. On grid, a battery below the reserve is charged up to it |
 | *Energy management mode* (select, iHM) | iHM HR 8024 | Self-consumption (1) or Forced mode (5, *Compulsory*). The app's AI mode and Time plan have no documented code: they show as *unknown* with the raw code |
 | *EV charger mode* (select, iHM) | iHM HR 8048 | Fast / ECO & fast / ECO & economic. *Time plan* needs **Allow unverified writes** |
-| *EV charge current* (number, AC22) | AC22 HR 21203 | Only with an **AC22 unit ID** set and **Allow unverified writes** (community register map) |
+| *EV charge current* (number, on the iHM device) | AC22 HR 21203 | Only with an **AC22 unit ID** set and **Allow unverified writes** (community register map) |
 | `sungrow_ems.force_charge_start` / `force_charge_cancel` | iHM 8024–8026, or inverter 13050–13052 without an iHM, or 13100 | See below |
 | *Force charge state* (sensor) | — | `idle`, `charging`, `target_reached`, `aborted`, with the session in the attributes |
 
@@ -75,9 +75,13 @@ Every write goes through one guarded path: an allowlist of registers, the model'
 
 **Forced charge to a target SoC.** `force_charge_start` reads the current energy-management settings from the device, stores them, switches to Forced mode at the given power (default: the iHM's charge/discharge upper limit, 8149; the iHM holds the actual power to what the battery accepts), watches the battery SoC and puts the exact previous settings back when the target is reached, on the time limit (option, default 240 min), on `force_charge_cancel`, and when Home Assistant stops. The session is saved before the first write, so after a crash or power cut the settings are restored on the next start. If someone changes the mode in the app during the charge, the integration stops and does not fight it. With `method: reserve` the Backup reserve is raised to the target instead: the inverter charges and holds that level itself, and the reserve is put back afterwards.
 
+- The default method is `ihm_compulsory` with an iHomeManager and `inverter_compulsory` without one. `inverter_compulsory` is refused when an iHomeManager is configured, because the iHM runs the inverter.
+- Without an iHomeManager the default power is the inverter's battery converter rated power (register 5628). If the inverter reports 0 there (the SH10RS does), give `power_kw`.
+- A forced charge does not start while the iHM is in VPP mode, or in a mode with no documented code (the app's AI mode or Time plan), unless **Allow unverified writes** is on. Switch to Self-consumption in the app first.
+
 ## Key metrics
 
-A selection of the 194 entities (some are disabled by default). Home Assistant shows each entity with its device name in front, e.g. *SH10RS Daily PV generation* or *iHM Battery SoC*. Entity IDs keep the `sungrow_ems_inverter_` / `sungrow_ems_ihomemanager_` prefixes whatever the devices are called.
+A selection of the entities (some are disabled by default). With an iHomeManager there are 194 (135 without one), plus 2 with PVOutput and 2 to 5 with control on. The full list is in [docs/ENTITIES_MAP.md](docs/ENTITIES_MAP.md). Home Assistant shows each entity with its device name in front, e.g. *SH10RS Daily PV generation* or *iHM Battery SoC*. Entity IDs keep the `sungrow_ems_inverter_` / `sungrow_ems_ihomemanager_` prefixes whatever the devices are called.
 
 | Metric | Entity | Unit | Source |
 |---|---|---|---|
@@ -119,7 +123,7 @@ A selection of the 194 entities (some are disabled by default). Home Assistant s
 
 ## Features
 
-- **Fully local Modbus TCP.** Reads the inverter (via WiNet-S / LAN) and the iHomeManager directly. Nothing leaves your network.
+- **Fully local Modbus TCP.** Reads the inverter (via WiNet-S / LAN) and the iHomeManager directly. Nothing leaves your network unless you turn on the optional PVOutput upload.
 - **Two independent coordinators**, one per device, so a slow or offline iHM never stalls inverter data (and vice versa).
 - **Fast polling.** 10 s default for both devices (5 s minimum). The iHM's mandatory 1 s gap between requests is respected automatically.
 - **Efficient block reads.** 163 registers in 17 batched blocks. Live values are read every poll; inverter settings every 5 minutes (as the protocol asks for read-write registers over WiNet-S), iHomeManager settings once a minute, and identity once an hour. If a device rejects part of a block, the hub splits it and remembers the working split.
@@ -131,7 +135,7 @@ A selection of the 194 entities (some are disabled by default). Home Assistant s
 - **Model profiles** for SHxxRS and SHxxT, keyed by the model code the inverter reports.
 - **Optional PVOutput.org upload** of the values already polled (live or daily).
 - **Blueprints** for battery SoC alerts, grid outage / restore alerts and EV charger fault alerts.
-- **Diagnostics.** Per-device poll status sensors, plus a redacted *Download diagnostics* report (hosts and serial number removed).
+- **Diagnostics.** Per-device poll status sensors, plus a redacted *Download diagnostics* report (hosts, serial number and PVOutput API key / system ID removed).
 - **Runs beside other Sungrow integrations.** Unique IDs carry an `_ems` suffix and devices have their own names.
 
 ## Tested hardware
@@ -139,13 +143,13 @@ A selection of the 194 entities (some are disabled by default). Home Assistant s
 | Component | Model / firmware | Connection |
 |---|---|---|
 | Hybrid inverter | SH10RS (10 kW single-phase), WiNet-S | Modbus TCP 502, unit ID 1 |
-| Battery | Sungrow SBR192 × 2 (38.4 kWh) | via inverter |
+| Battery | Sungrow SBR192 × 2 (38.4 kWh nameplate, reports 38.6 kWh) | via inverter |
 | Gateway | iHomeManager, firmware SV930.001.00.P014 | Modbus TCP 503, unit ID 247 |
 | EV charger | Sungrow AC22E-01 | via iHomeManager |
 
-Tested on Home Assistant 2026.10.4. The test suite (144 tests) runs against a simulated inverter and iHomeManager, and against a Modbus TCP mock server seeded from a real register snapshot.
+Version 0.2.0 ran on Home Assistant 2026.11.1 on this system. The test suite (180 tests) runs against a simulated inverter and iHomeManager, and against a Modbus TCP mock server seeded from a real register snapshot.
 
-Other SH-series hybrids that implement the *Communication Protocol of Residential and Small Industrial Hybrid Inverter* (V1.1.x) should work, since the register map follows the protocol, but they haven't been tested. Three-phase models (SHxxRT, SHxxT) are untested; the model profile enables their phase B/C sensors and skips registers they don't have. An SH20T is planned for this site. **Reports from other models are very welcome.**
+Other SH-series hybrids that implement the *Communication Protocol of Residential and Small Industrial Hybrid Inverter* (V1.1.x) should work, since the register map follows the protocol, but they haven't been tested. Three-phase models (SHxxRT, SHxxT) are untested; the model profile enables their phase B/C sensors and skips registers they don't have. The SH10RS was tested for 0.2.0; an SH20T (three-phase) is being commissioned. **Reports from other models are very welcome.**
 
 The iHomeManager is optional. Without it you still get every inverter sensor, but grid-meter totals, the EV charger and the iHM-based derived sensors won't be available.
 
@@ -153,21 +157,29 @@ The iHomeManager is optional. Without it you still get every inverter sensor, bu
 
 | Device | Port | Unit (slave) ID | Notes |
 |---|---|---|---|
-| SH-RS hybrid inverter (WiNet-S / WiNet-S2 or LAN) | **502** | **1** | Modbus TCP must be enabled on the dongle |
-| iHomeManager | **503** (or 504) | **247** | Fixed by the iHM protocol; one TCP connection per port |
+| Sungrow hybrid inverter (WiNet-S / WiNet-S2 or LAN) | **502** | **1** | Modbus TCP must be enabled on the dongle |
+| iHomeManager | **503** (or 502 / 504) | **247** | Fixed by the iHM protocol; one TCP connection per port |
 
 - **Inverter:** Modbus TCP must be enabled on the WiNet-S / WiNet-S2 (or LAN) interface.
-- **iHomeManager (optional):** Modbus TCP must be enabled on the iHM during local commissioning (by your installer or via local access). The iHM listens on ports **502, 503 and 504** and allows **only one TCP connection per port**. If another tool (SunGather, another integration) already holds 503, use 504.
+- **iHomeManager (optional):** Modbus TCP must be enabled on the iHM during local commissioning (by your installer or via local access). The iHM listens on ports **502, 503 and 504** and allows **only one TCP connection per port**. If another tool (SunGather, another integration) already uses 503, pick 502 or 504.
 - A fixed IP (DHCP reservation) for both devices is strongly recommended.
 - Home Assistant **2026.10 or newer**.
 
 ## Installation
 
-### Marketplace on Home Assistant (formerly HACS - custom repository)
+### Marketplace or HACS (custom repository)
 
-You can add a custom respository.
-1. In Settings go to 'Marketplace', open the menu (⋮) → **Custom repositories**.
-2. Add from Link `https://github.com/Maximo101/sungrow_ems` with category **Integration**.
+Sungrow EMS is added as a custom repository.
+
+**Home Assistant 2026.11 or newer (Marketplace, built in):**
+1. Go to **Settings → Marketplace**, open the menu (⋮) and choose **Add from link** / **Custom repositories**.
+2. Add `https://github.com/Maximo101/sungrow_ems` with category **Integration**.
+3. Find **Sungrow EMS** in the Marketplace and download it. Pre-releases are listed when you enable **Show beta versions** on the integration's page.
+4. Restart Home Assistant.
+
+**Home Assistant 2026.10 (HACS):**
+1. Open **HACS**, open the menu (⋮) and choose **Custom repositories**.
+2. Add `https://github.com/Maximo101/sungrow_ems` with category **Integration**.
 3. Find **Sungrow EMS** in HACS and download it. Pre-releases are listed when you enable **Show beta versions** on the integration's page in HACS.
 4. Restart Home Assistant.
 
@@ -187,18 +199,18 @@ You can add a custom respository.
 
 | Field | Default | Notes |
 |---|---|---|
-| Inverter host IP | — | IP Address of the WiNet-S / LAN interface (Direct ethernet connection prefered) |
-| Inverter port | 502 | | (default)
-| Inverter unit ID | 1 | | (default)
+| Inverter host | — | IP address or hostname of the WiNet-S / LAN interface (a wired Ethernet connection is preferred) |
+| Inverter port | 502 | |
+| Inverter unit ID | 1 | |
 | Use iHomeManager | on | Turn off if you don't have one |
-| iHomeManager host IP | — | IP Address of iHM. (Required when the iHM is enabled) |
-| iHomeManager port | 503 | Use 504 if 503 is taken |
+| iHomeManager host | — | IP address or hostname of the iHM. Required when the iHM is enabled |
+| iHomeManager port | 503 | Each port takes one connection: use 502 or 504 if 503 is taken |
 | iHomeManager unit ID | 247 | Fixed by the iHM protocol; leave as is |
+| Enable PVOutput | off | See [PVOutput.org upload](#pvoutputorg-upload-optional) |
 
-**NOTE: Set a Static IP address in your router to fix the IP addresses of your devices**
-If using 504 Port on iHM, you will need to login to your sungrow settings and enable port 504.
+**Give both devices a fixed IP address (a DHCP reservation in your router).**
 
-The integration reads the inverter serial number during setup and uses it as the entry's unique ID, so the same inverter can't be added twice. Hosts and ports can be changed later with **Reconfigure**.
+The integration reads the inverter serial number during setup and uses it as the entry's unique ID, so the same inverter can't be added twice. Hosts and ports can be changed later with **Reconfigure**. *(Next release)* If you replace the inverter, Reconfigure asks you to confirm the new serial number and keeps all entities and their history.
 
 <p align="center">
   <img src="https://raw.githubusercontent.com/Maximo101/sungrow_ems/main/custom_components/sungrow_ems/brand/ha1.png" alt="Sungrow EMS">
@@ -211,39 +223,39 @@ The integration reads the inverter serial number during setup and uses it as the
 | Option | Default | What it does |
 |---|---|---|
 | Inverter poll interval | 10 s | 5–300 s |
-| iHomeManager poll interval | 10 s | Keep ≥ 10 s; each poll is about 3 paced requests |
-| Request timeout | 3 s | Per Modbus request |
-| Retries per request | 2 | Extra attempts after a timeout or busy reply |
-| Minimum gap between iHM requests | 1.0 s | Protocol minimum is 1.0 s |
-| Failed polls before unavailable | 6 | Until then, last good values are held |
-| Battery capacity override | 0 (auto) | Rated capacity. 0 = read from the hardware (iHM 8147 → inverter 13039 → 5639) |
-| Spike filter: largest jump | 50 kWh | Grid Import/Export Safe ignore bigger single steps |
-| Spike filter: largest daily total | 200 kWh | Daily values above this are treated as corrupt |
-| Spike filter: readings to re-baseline | 3 | Consistent readings needed to accept a new baseline |
-| Enable control (advanced) | off | See [Control](#control-opt-in-advanced) |
+| iHomeManager poll interval | 10 s | 5–300 s. Keep ≥ 10 s; each poll is about 3 paced requests |
+| Request timeout | 3 s | 1–10 s, per Modbus request |
+| Retries per request | 2 | 0–5 extra attempts after a timeout or busy reply |
+| Minimum gap between iHM requests | 1.0 s | 1–5 s. Protocol minimum is 1.0 s |
+| Failed polls before unavailable | 6 | 1–60. Until then, last good values are held |
+| Battery capacity override | 0 (auto) | 0–200 kWh rated capacity. 0 = read from the hardware (iHM 8147 → inverter 13039 → 5639) |
+| Spike filter: largest jump | 50 kWh | 1–1000. Grid Import/Export Safe ignore bigger single steps; the daily import/export meters skip bigger single steps too |
+| Spike filter: largest daily total | 200 kWh | 10–2000. A daily import or export at or above this counts as 0 in Daily consumption and the PV split |
+| Spike filter: readings to re-baseline | 3 | 2–30 consistent readings needed to accept a new baseline |
+| Enable control (advanced) | off | See [Control](#control-opt-in-advanced). Turning it on opens a second page with the three settings below |
 | Allow unverified writes | off | AC22 charge current and the EV charger's Time plan |
-| AC22 unit ID behind the WiNet-S | 0 (off) | From the WiNet-S web device list |
+| AC22 unit ID behind the WiNet-S | 0 (off) | 0–247, from the WiNet-S web device list |
 | Forced charge time limit | 240 min | 10–720 min |
 | Enable PVOutput | off | See [PVOutput.org upload](#pvoutputorg-upload-optional) |
 
-Saving changed options reloads the integration.
+Saving changed options reloads the integration. Turning control or PVOutput off keeps their settings for next time.
 
 ## PVOutput.org upload (optional)
 
 Off by default. Turn on **Enable PVOutput** during setup or in **Configure**, then follow the steps:
 
 1. **Account:** API key (with write access) and system ID from *pvoutput.org → Settings → API Settings*, account type (*Free* or *Donation*) and upload mode. They are checked against PVOutput before you continue.
-2. **Live status** (default): uploads every 5, 10 or 15 minutes on the clock (or *Auto*, following the Status Interval of your PVOutput system). Sends **power** (v2 + v4, recommended) or **energy** (v1 + v3), plus temperature (v5) and grid voltage (v6). **Daily output** instead sends one summary a day (generation, consumption, export, peak power) at the time you choose.
-3. **Values:** each parameter is *Auto* (the integration's own source), another source, or *Do not send*.
+2. **Live status** (default): uploads every 5, 10 or 15 minutes on the clock (or *Auto*, following the Status Interval of your PVOutput system). Sends **power** (v2 + v4, recommended) or **energy** (v1 + v3), plus temperature (v5) and grid voltage (v6). In energy mode you can send v1 as the lifetime PV counter instead of today's total (PVOutput then works out the day itself). **Daily output** instead sends one summary a day (generation, consumption, export, peak power) at the time you choose; consumption and export need an iHomeManager.
+3. **Values** (live status only): each parameter is *Auto* (the integration's own source), another source, or *Do not send*. Daily output always uses the sources above.
 
 | Parameter | Auto source |
 |---|---|
 | v1 / v2 | Daily PV generation / PV DC power |
-| v3 / v4 | Daily consumption / iHM load power (inverter load power without an iHM) |
+| v3 / v4 | Daily consumption (needs an iHM) / iHM load power (inverter load power without an iHM) |
 | v5 | Inverter temperature (left out at exactly 0 °C, inverter asleep) |
-| v6 | iHM grid voltage A (left out below 90 V) |
+| v6 | iHM grid voltage A, else inverter phase A voltage (left out below 90 V) |
 | v7–v12 (donation) | Any Home Assistant entity you pick; empty by default |
-| b1–b5 (donation) | Battery power (+ charging), SoC, usable battery size, lifetime charge, lifetime discharge |
+| b1–b5 (donation) | Battery power (+ charging), SoC (inverter, else iHM), usable battery size, lifetime charge, lifetime discharge |
 
 - **PVOutput last upload** and **PVOutput donation status** sensors show what happened; they are removed again if you turn PVOutput off.
 - The `sungrow_ems.pvoutput_push_now` action sends one upload straight away, to test the setup.
@@ -254,7 +266,7 @@ Off by default. Turn on **Enable PVOutput** during setup or in **Configure**, th
 
 Two devices are created: the inverter, named after its model as read over Modbus (for example **SH10RS**, or **Inverter** if the model code is unknown), and **iHM** for the iHomeManager. Renaming them in Home Assistant is fine; entity IDs do not change.
 Some rarely useful or unreliable sensors are disabled by default; enable them from the device page if you need them. Holding-register readbacks (settings) are diagnostic entities.
-Refer to table below for examples.
+See [Key metrics](#key-metrics) for the main entities, and [docs/ENTITIES_MAP.md](docs/ENTITIES_MAP.md) for every entity, the register behind it and whether it is enabled by default.
 
 ### Consumption and self-sufficiency
 
@@ -297,11 +309,11 @@ Because the iHM only accepts one connection per port, two pollers on the same po
 ## Known limitations
 
 - **Inverter total battery charge (13041)** returns an invalid high word on the SH10RS and is rejected; use *Total battery charge cumulative* (integrated from battery power) instead.
-- **Inverter meter registers** (13029, 13036–13038, 13045–13047) read 0 when the iHM does the metering, so they're disabled by default. Use the iHM meter sensors.
+- **Inverter meter registers** (meter power 5601–5607, PV export 13005/13006, load and export power 13008/13010, direct consumption 13017/13018, self-consumption 13029, import 13036–13038, export 13045–13047) need a meter wired to the inverter. They read 0 when the iHM does the metering, so they're disabled by default when an iHM is configured. Use the iHM meter sensors.
 - **Settings sensors update slowly**, not every poll: inverter settings (Min/Max SoC, backup reserve, limits) every 5 minutes, iHomeManager settings (EMS mode, EV charger mode) once a minute.
 - **WiNet-S caching (suspected):** the inverter sometimes repeats identical values for about 2 minutes while polls still succeed. The poll status sensors expose `seconds_since_value_change` to help confirm this.
 - **EV charger power (iHM 8594)** isn't in the current iHM protocol document and is marked unverified.
-- **iHM 8049 / 8050** (charger enable / grid draw) read "Disable" in every charger mode tested; their meaning on current firmware is still unclear.
+- **iHM 8049 / 8050** (charger enable / grid draw) read "Disable" in nearly every charger mode tested (8049 read "Enable" once); their meaning on current firmware is still unclear.
 - The iHM export-limit registers (8028 / 8031) are a separate Modbus limitation layer and don't reflect the export limit set in the iSolarCloud app. Their sensors are disabled by default.
 - **Grid state (13030)** is a reserved register in the current inverter protocol and reads "Not reported" on current firmware; it is disabled by default. Use *Off-grid (backup) mode* instead.
 - Three-phase models (SHxxRT, SHxxT) are untested. The model profile already skips registers they don't have (for example MPPT 4 on an SH20T) and enables the phase B/C sensors once when a three-phase inverter is detected.
