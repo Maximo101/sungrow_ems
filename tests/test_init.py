@@ -573,8 +573,8 @@ async def test_derived_engine_does_not_double_feed_spike_filter(
 async def test_ihm_8052_invalid_ignored_when_8051_disabled(
     hass: HomeAssistant, entry: MockConfigEntry, ihm: FakeDevice
 ) -> None:
-    """8052 out-of-range readings do not build an invalid_streak while 8051 is off (0x55)."""
-    ihm.set("ihm_active_power_limitation", 0x55)
+    """8052 out-of-range readings do not build an invalid_streak while 8051 is off (0x55 or 0)."""
+    ihm.set("ihm_active_power_limitation", 0)
     ihm.set("ihm_active_power_limit_ratio", 0xFFFF)
     await _setup(hass, entry)
     coord = entry.runtime_data.ihm
