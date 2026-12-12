@@ -74,6 +74,7 @@ _IDENTITY_KEYS: dict[Device, tuple[str, ...]] = {
     Device.INVERTER: (
         "mb_serial_number",
         "mb_device_type_code",
+        "mb_inverter_firmware",
         "mb_arm_version",
         "mb_dsp_version",
     ),
@@ -172,6 +173,8 @@ class SungrowEmsCoordinator(DataUpdateCoordinator[SungrowEmsData]):
         self._identity_seen: dict[str, Value] = {}
         self._last_change: datetime | None = None
         self.last_read: ReadResult | None = None
+        #: Profile whose skipped blocks / unsupported keys were last applied.
+        self._applied_profile: ModelProfile | None = None
 
     # -- public helpers ----------------------------------------------------
 
@@ -244,7 +247,8 @@ class SungrowEmsCoordinator(DataUpdateCoordinator[SungrowEmsData]):
                 model_id=f"0x{code:04X}" if code is not None else None,
                 serial_number=_as_str(values.get("mb_serial_number"))
                 or self.config_entry.unique_id,
-                sw_version=_as_str(values.get("mb_arm_version")),
+                sw_version=_as_str(values.get("mb_inverter_firmware"))
+                or _as_str(values.get("mb_arm_version")),
                 hw_version=_as_str(values.get("mb_dsp_version")),
             )
         code = self._raw.get("ihm_device_type_code")
@@ -331,7 +335,7 @@ class SungrowEmsCoordinator(DataUpdateCoordinator[SungrowEmsData]):
             return self._handle_failure(err)
 
         self.last_read = result
-        decoded = result.decode(due)
+        decoded = result.decode([b for b in due if b.name not in result.blocks_skipped])
         stamp = dt_util.utcnow()
         for key in self.profile.unsupported_keys:
             # Documented as unsupported for this model: whatever it returns
@@ -340,6 +344,20 @@ class SungrowEmsCoordinator(DataUpdateCoordinator[SungrowEmsData]):
             decoded.raw.pop(key, None)
             decoded.invalid.discard(key)
             self._drop_key(key)
+
+        if (
+            self.device is Device.IHM
+            and decoded.raw.get(
+                "ihm_active_power_limitation",
+                self._raw.get("ihm_active_power_limitation"),
+            )
+            == 0x55
+            and "ihm_active_power_limit_ratio" in decoded.invalid
+        ):
+            # 8052 carries no valid reading while 8051 is Disabled (0x55);
+            # ignore it instead of building an invalid_streak.
+            decoded.invalid.discard("ihm_active_power_limit_ratio")
+            self._drop_key("ihm_active_power_limit_ratio")
 
         if any(self._values.get(k) != v for k, v in decoded.values.items()):
             # Shows how often the device itself refreshes what it serves
@@ -380,6 +398,8 @@ class SungrowEmsCoordinator(DataUpdateCoordinator[SungrowEmsData]):
                 for key in self._block_keys.get(name, ()):
                     self._drop_key(key)
 
+        self._apply_profile()
+
         if self._failures:
             _LOGGER.info(
                 "%s: recovered after %d failed polls", self.name, self._failures
@@ -391,6 +411,35 @@ class SungrowEmsCoordinator(DataUpdateCoordinator[SungrowEmsData]):
         )
         self._async_maybe_update_device_registry()
         return self._snapshot()
+
+    def _apply_profile(self) -> None:
+        """Forget what the current model profile excludes, once per profile.
+
+        The profile follows IR 5000, so it can change while Home Assistant
+        runs (inverter swapped on the same address). Blocks the new model
+        skips are no longer read: clear their fail streaks (else they stay in
+        ``stale_blocks``) and drop their last values, together with the keys
+        the model does not support, so entities show unavailable instead of
+        the old inverter's readings.
+        """
+        profile = self.profile
+        previous = self._applied_profile
+        if profile == previous:
+            return
+        self._applied_profile = profile
+        for name in profile.skip_blocks:
+            self._block_fail_streak.pop(name, None)
+            self._block_last_read.pop(name, None)
+        for key in profile.excluded_keys(self._block_keys):
+            self._invalid_streak.pop(key, None)
+            self._drop_key(key)
+        if previous is not None:
+            _LOGGER.info(
+                "%s: model profile changed from %s to %s",
+                self.name,
+                previous.model,
+                profile.model,
+            )
 
     def _handle_failure(self, err: Exception) -> SungrowEmsData:
         self._failures += 1
@@ -440,11 +489,16 @@ class SungrowEmsCoordinator(DataUpdateCoordinator[SungrowEmsData]):
         }
         if not current or current == self._identity_seen:
             return
-        self._identity_seen = current
         registry = dr.async_get(self.hass)
-        device = registry.async_get_device(identifiers={self.device_identifier})
+        if hasattr(registry, "async_get_device_by_identifier"):
+            device = registry.async_get_device_by_identifier(
+                self.device_identifier, self.config_entry.entry_id
+            )
+        else:
+            device = registry.async_get_device(identifiers={self.device_identifier})
         if device is None:
             return
+        self._identity_seen = current
         info = self.device_info
         registry.async_update_device(
             device.id,

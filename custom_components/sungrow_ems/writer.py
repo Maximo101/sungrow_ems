@@ -199,6 +199,11 @@ class _TargetState:
     history: deque[float] = field(default_factory=deque)  # monotonic, 24 h
 
 
+_INVERTER_EMS_TARGETS: Final[frozenset[str]] = frozenset(
+    {"inverter_ems_mode", "inverter_charge_command", "inverter_charge_power"}
+)
+
+
 class SafeWriter:
     """Guarded writes for one config entry."""
 
@@ -244,6 +249,12 @@ class SafeWriter:
         if target.device not in self._endpoints:
             raise WriteRefused(key, "no_device", f"no {target.device} configured")
         if target.device is WriteDevice.INVERTER:
+            if key in _INVERTER_EMS_TARGETS and WriteDevice.IHM in self._endpoints:
+                raise WriteRefused(
+                    key,
+                    "ihm_owns_inverter",
+                    "an iHomeManager is configured and manages the inverter's EMS mode",
+                )
             profile = self._profile()
             if not profile.known:
                 raise WriteRefused(

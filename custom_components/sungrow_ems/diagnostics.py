@@ -23,6 +23,14 @@ TO_REDACT = {
     "mb_serial_number",
     CONF_PVOUTPUT_API_KEY,
     CONF_PVOUTPUT_SYSTEM_ID,
+    "extended_entities",
+    "payload",
+    "pvoutput_v7",
+    "pvoutput_v8",
+    "pvoutput_v9",
+    "pvoutput_v10",
+    "pvoutput_v11",
+    "pvoutput_v12",
 }
 
 

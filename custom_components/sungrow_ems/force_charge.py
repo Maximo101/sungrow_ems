@@ -146,6 +146,7 @@ class ForceChargeManager:
         self._unsub_listeners: list[Callable[[], None]] = []
         self._unsub_retry: CALLBACK_TYPE | None = None
         self._external_polls = 0
+        self._last_watched_updated: datetime | None = None
         self._finishing = False
 
     # -- persistence ------------------------------------------------------------
@@ -359,6 +360,7 @@ class ForceChargeManager:
 
     def _arm(self, timeout_s: float) -> None:
         self._disarm()
+        self._last_watched_updated = None
         self._unsub_timeout = async_call_later(self.hass, timeout_s, self._on_timeout)
         for coordinator in self.controller.runtime.coordinators:
             self._unsub_listeners.append(
@@ -377,7 +379,8 @@ class ForceChargeManager:
     def _on_timeout(self, _now: datetime) -> None:
         self._unsub_timeout = None
         if self.active:
-            self.hass.async_create_task(
+            self.entry.async_create_task(
+                self.hass,
                 self._async_finish(ForceChargeState.ABORTED, "timeout"),
                 eager_start=True,
             )
@@ -389,15 +392,24 @@ class ForceChargeManager:
         session = self.session
         soc = self.controller.battery_soc()
         if soc is not None and soc >= session.target_soc:
-            self.hass.async_create_task(
+            self.entry.async_create_task(
+                self.hass,
                 self._async_finish(ForceChargeState.TARGET_REACHED, f"SoC {soc:g} %"),
                 eager_start=True,
             )
             return
+        watched_updated = self._watched_updated(session)
+        if (
+            watched_updated is not None
+            and watched_updated == self._last_watched_updated
+        ):
+            return
+        self._last_watched_updated = watched_updated
         if self._changed_externally(session):
             self._external_polls += 1
             if self._external_polls >= EXTERNAL_CHANGE_POLLS:
-                self.hass.async_create_task(
+                self.entry.async_create_task(
+                    self.hass,
                     self._async_finish(
                         ForceChargeState.ABORTED,
                         "changed outside Home Assistant",
@@ -407,6 +419,22 @@ class ForceChargeManager:
                 )
         else:
             self._external_polls = 0
+
+    def _watched_updated(self, session: Session) -> datetime | None:
+        """Timestamp of the last fresh poll of the register watched for external changes."""
+        method = Method(session.method)
+        if method is Method.IHM_COMPULSORY:
+            coordinator = self.controller.runtime.ihm
+            key = "ihm_ems_mode"
+        elif method is Method.INVERTER_COMPULSORY:
+            coordinator = self.controller.runtime.inverter
+            key = "mb_ems_mode"
+        else:
+            coordinator = self.controller.runtime.inverter
+            key = "mb_backup_reserve_soc"
+        if coordinator is None or coordinator.data is None:
+            return None
+        return coordinator.data.updated.get(key)
 
     def _changed_externally(self, session: Session) -> bool:
         method = Method(session.method)
@@ -450,6 +478,9 @@ class ForceChargeManager:
             if self._unsub_retry is not None:
                 self._unsub_retry()
                 self._unsub_retry = None
+            persistent_notification.async_dismiss(
+                self.hass, f"{DOMAIN}_force_charge_{self.entry.entry_id}"
+            )
             _LOGGER.info("Forced charge ended (%s): %s", state, reason)
         else:
             session.restore_pending = True
@@ -493,7 +524,8 @@ class ForceChargeManager:
         def _retry(_now: datetime) -> None:
             self._unsub_retry = None
             if self.session is not None and self.session.restore_pending:
-                self.hass.async_create_task(
+                self.entry.async_create_task(
+                    self.hass,
                     self._async_finish(
                         ForceChargeState.ABORTED, self.last_reason or "retry"
                     ),
@@ -520,7 +552,9 @@ class ForceChargeManager:
             # Default: the settable upper limit (8149). The iHM itself holds
             # the actual power to what the battery allows right now (8151).
             limit = self.controller.value("ihm_battery_power_limit")
-            default = limit or self.controller.value("ihm_max_charge_power")
+            if limit is None:
+                limit = self.controller.value("ihm_max_charge_power")
+            default = limit
         else:
             rated_w = self.controller.value("mb_bdc_rated_power")
             limit = rated_w / 1000.0 if rated_w else None

@@ -184,6 +184,7 @@ class SungrowBinarySensor(SungrowEmsEntity, BinarySensorEntity):
     """Binary sensor driven by a coordinator snapshot."""
 
     entity_description: SungrowBinarySensorEntityDescription
+    _unrecorded_attributes = frozenset({"backup_power"})
 
     def __init__(
         self,

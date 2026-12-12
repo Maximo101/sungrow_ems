@@ -86,7 +86,7 @@ from homeassistant.components.sensor import (
     SensorExtraStoredData,
     SensorStateClass,
 )
-from homeassistant.const import UnitOfEnergy
+from homeassistant.const import EntityCategory, UnitOfEnergy
 from homeassistant.core import CALLBACK_TYPE, HomeAssistant, callback
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.event import async_track_time_change
@@ -275,7 +275,7 @@ class LeftRiemann:
 
 @dataclass(slots=True)
 class PowerAverager:
-    """Mean of the power samples seen in the last ``window`` seconds."""
+    """Time-weighted mean of the power samples seen in the last ``window`` seconds."""
 
     window: float
     samples: deque[tuple[float, float]] = field(default_factory=deque)
@@ -294,7 +294,20 @@ class PowerAverager:
     def mean(self) -> float | None:
         if not self.samples:
             return None
-        return sum(power for _, power in self.samples) / len(self.samples)
+        if len(self.samples) == 1:
+            return self.samples[0][1]
+        weighted = 0.0
+        total_dt = 0.0
+        prev_t, prev_p = self.samples[0]
+        for t, p in list(self.samples)[1:]:
+            dt = t - prev_t
+            if dt > 0:
+                weighted += 0.5 * (prev_p + p) * dt
+                total_dt += dt
+            prev_t, prev_p = t, p
+        if total_dt <= 0:
+            return sum(power for _, power in self.samples) / len(self.samples)
+        return weighted / total_dt
 
 
 # ---------------------------------------------------------------------------
@@ -345,6 +358,24 @@ def system_status(code: int | None) -> tuple[str, str, dict[str, Any]]:
     else:
         icon = "mdi:power-plug"
     return label, icon, {"code": code, "core_code": core, **flags}
+
+
+def format_forced_charge_window(
+    start_hour: float | None,
+    start_minute: float | None,
+    end_hour: float | None,
+    end_minute: float | None,
+    target_soc: float | None,
+) -> str | None:
+    """Format one forced-charging slot as ``HH:MM-HH:MM -> NN %`` or ``Not set``."""
+    if None in (start_hour, start_minute, end_hour, end_minute, target_soc):
+        return None
+    sh, sm = int(start_hour), int(start_minute)  # type: ignore[arg-type]
+    eh, em = int(end_hour), int(end_minute)  # type: ignore[arg-type]
+    soc = round(target_soc)  # type: ignore[arg-type]
+    if sh == 0 and sm == 0 and eh == 0 and em == 0 and soc == 0:
+        return "Not set"
+    return f"{sh:02d}:{sm:02d}\u2013{eh:02d}:{em:02d} \u2192 {soc} %"
 
 
 def _f(value: Any) -> float | None:
@@ -664,6 +695,14 @@ def compute_derived(
             "discharge_floor": energy.floor,
         }
     out["battery_details"] = details
+    for slot in (1, 2):
+        out[f"forced_charge_window_{slot}"] = format_forced_charge_window(
+            _f(inv.get(f"mb_forced_charge_{slot}_start_hour")),
+            _f(inv.get(f"mb_forced_charge_{slot}_start_minute")),
+            _f(inv.get(f"mb_forced_charge_{slot}_end_hour")),
+            _f(inv.get(f"mb_forced_charge_{slot}_end_minute")),
+            _f(inv.get(f"mb_forced_charge_{slot}_target_soc")),
+        )
     return out
 
 
@@ -728,6 +767,7 @@ class DerivedEngine:
 
         self._ready: set[str] = set()
         self._listeners: list[Callable[[], None]] = []
+        self._last_seen_updated: dict[str, datetime] = {}
         self.values: dict[str, Any] = {}
         self.day_start: datetime = dt_util.start_of_local_day()
 
@@ -737,16 +777,16 @@ class DerivedEngine:
     def async_start(self) -> CALLBACK_TYPE:
         """Subscribe to both coordinators and local midnight. Returns the unsubscriber."""
         unsubs: list[CALLBACK_TYPE] = [
-            self.inverter.async_add_listener(self._async_handle_update)
+            self.inverter.async_add_listener(self._async_handle_inverter)
         ]
         if self.ihm is not None:
-            unsubs.append(self.ihm.async_add_listener(self._async_handle_update))
+            unsubs.append(self.ihm.async_add_listener(self._async_handle_ihm))
         unsubs.append(
             async_track_time_change(
                 self.hass, self._async_midnight, hour=0, minute=0, second=0
             )
         )
-        self._update()
+        self._update(trigger=None)
 
         @callback
         def _stop() -> None:
@@ -776,7 +816,7 @@ class DerivedEngine:
         if key in self._ready:
             return
         self._ready.add(key)
-        self._async_handle_update()
+        self._async_handle_update(trigger=None, newly_ready=key)
 
     @property
     def has_ihm(self) -> bool:
@@ -808,14 +848,45 @@ class DerivedEngine:
     # -- updates -------------------------------------------------------------
 
     @callback
-    def _async_handle_update(self) -> None:
-        self._update()
+    def _async_handle_inverter(self) -> None:
+        self._async_handle_update(trigger=Device.INVERTER)
+
+    @callback
+    def _async_handle_ihm(self) -> None:
+        self._async_handle_update(trigger=Device.IHM)
+
+    @callback
+    def _async_handle_update(
+        self,
+        *,
+        trigger: Device | None = None,
+        newly_ready: str | None = None,
+    ) -> None:
+        self._update(trigger=trigger, newly_ready=newly_ready)
         for listener in list(self._listeners):
             listener()
 
     @callback
     def _async_midnight(self, _now: datetime) -> None:
-        self._async_handle_update()
+        self._async_handle_update(trigger=None)
+
+    def _is_fresh_reading(
+        self, coordinator: SungrowEmsCoordinator | None, key: str
+    ) -> bool:
+        """True when ``key`` has a newer timestamp than last fed (or no timestamp)."""
+        if (
+            coordinator is None
+            or coordinator.data is None
+            or not coordinator.last_update_success
+        ):
+            return False
+        ts = coordinator.data.updated.get(key)
+        if ts is None:
+            return key in coordinator.data.values
+        if self._last_seen_updated.get(key) == ts:
+            return False
+        self._last_seen_updated[key] = ts
+        return True
 
     @staticmethod
     def _inputs(coordinator: SungrowEmsCoordinator | None) -> Mapping[str, Any]:
@@ -836,16 +907,29 @@ class DerivedEngine:
         code = coordinator.data.raw.get("mb_running_state")
         return None if code is None else code == RUNNING_STATE_OFF_GRID
 
-    def _update(self) -> None:
+    def _update(
+        self,
+        *,
+        trigger: Device | None = None,
+        newly_ready: str | None = None,
+    ) -> None:
         today = dt_util.now().date()
         self.day_start = dt_util.start_of_local_day(today)
         inv = self._inputs(self.inverter)
         ihm = self._inputs(self.ihm)
         ready = self._ready
 
-        if GRID_IMPORT_SAFE in ready:
+        if (
+            GRID_IMPORT_SAFE in ready
+            and (trigger is Device.IHM or newly_ready == GRID_IMPORT_SAFE)
+            and self._is_fresh_reading(self.ihm, "ihm_grid_import_energy")
+        ):
             self.import_safe.update(_f(ihm.get("ihm_grid_import_energy")))
-        if GRID_EXPORT_SAFE in ready:
+        if (
+            GRID_EXPORT_SAFE in ready
+            and (trigger is Device.IHM or newly_ready == GRID_EXPORT_SAFE)
+            and self._is_fresh_reading(self.ihm, "ihm_grid_export_energy")
+        ):
             self.export_safe.update(_f(ihm.get("ihm_grid_export_energy")))
         if DAILY_IMPORT in ready and GRID_IMPORT_SAFE in ready:
             self.daily_import.update(self.import_safe.value, today)
@@ -855,16 +939,19 @@ class DerivedEngine:
         now = time.monotonic()
         battery_w = _f(inv.get("mb_battery_power"))
         charging_w = None if battery_w is None else max(-battery_w, 0.0)
-        if BATTERY_CHARGE_CUMULATIVE in ready:
+        if BATTERY_CHARGE_CUMULATIVE in ready and (
+            trigger is Device.INVERTER or newly_ready == BATTERY_CHARGE_CUMULATIVE
+        ):
             self.charge_cumulative.update(charging_w, now)
 
         # Start the average again whenever the battery changes direction, so
         # the time estimates never mix charging and discharging samples.
-        status = battery_status(inv.get("mb_power_flow_status"), battery_w)
-        if status != self._battery_status:
-            self._battery_status = status
-            self.battery_average.clear()
-        self.battery_average.update(battery_w, now)
+        if trigger is Device.INVERTER or self._battery_status is None:
+            status = battery_status(inv.get("mb_power_flow_status"), battery_w)
+            if status != self._battery_status:
+                self._battery_status = status
+                self.battery_average.clear()
+            self.battery_average.update(battery_w, now)
         if DAILY_BATTERY_CHARGE_TOTAL in ready and BATTERY_CHARGE_CUMULATIVE in ready:
             self.daily_charge_total.update(self.charge_cumulative.value, today)
 
@@ -1156,6 +1243,20 @@ DERIVED_SENSORS: tuple[SungrowDerivedSensorEntityDescription, ...] = (
         device=Device.INVERTER,
         kind="status",
     ),
+    SungrowDerivedSensorEntityDescription(
+        key="forced_charge_window_1",
+        name="Forced charge window 1",
+        device=Device.INVERTER,
+        entity_category=EntityCategory.DIAGNOSTIC,
+        icon="mdi:calendar-clock",
+    ),
+    SungrowDerivedSensorEntityDescription(
+        key="forced_charge_window_2",
+        name="Forced charge window 2",
+        device=Device.INVERTER,
+        entity_category=EntityCategory.DIAGNOSTIC,
+        icon="mdi:calendar-clock",
+    ),
 )
 
 
@@ -1241,6 +1342,8 @@ class SungrowSystemStatusSensor(SungrowDerivedSensor):
 class SungrowBatterySensor(SungrowDerivedSensor):
     """Battery status, usable energy and the two time estimates."""
 
+    _unrecorded_attributes = frozenset({"average_power_w", "finishes_at", "minutes"})
+
     @property
     def available(self) -> bool:
         keys = self.entity_description.available_keys
@@ -1285,6 +1388,8 @@ _BATTERY_TIME_KEYS = frozenset({BATTERY_TIME_TO_FULL, BATTERY_TIME_TO_EMPTY})
 
 class SungrowSafeTotalSensor(SungrowDerivedSensor, RestoreSensor):
     """Grid Import/Export Safe (restored across restarts)."""
+
+    _unrecorded_attributes = frozenset({"raw_reading", "pending_outliers"})
 
     def __init__(
         self,
@@ -1342,6 +1447,8 @@ class DailyMeterExtraStoredData(SensorExtraStoredData):
 
 class SungrowDailyMeterSensor(SungrowDerivedSensor, RestoreSensor):
     """utility_meter (cycle: daily), restored across restarts."""
+
+    _unrecorded_attributes = frozenset({"source_value"})
 
     def __init__(
         self,

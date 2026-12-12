@@ -27,7 +27,7 @@ from .coordinator import (
     SungrowEmsCoordinator,
     SungrowEmsRuntimeData,
 )
-from .force_charge import ForceChargeManager
+from .force_charge import ForceChargeManager, Method
 from .modbus import SungrowModbusError
 from .profiles import (
     AC22_RATED_CURRENT_ADDRESS,
@@ -147,6 +147,21 @@ class SungrowController:
         """Inverter 13052: 0 .. BDC rated power (IR 5628), W."""
         return (0.0, self.value("mb_bdc_rated_power"))
 
+    async def async_set_backup_reserve(self, percent: float | int) -> WriteResult:
+        """Write Backup reserve (HR 13100), refusing while reserve force-charge runs."""
+        fc = self.force_charge
+        if fc.active and fc.session is not None and fc.session.method == Method.RESERVE:
+            raise ServiceValidationError(
+                translation_domain=DOMAIN,
+                translation_key="force_charge_invalid",
+                translation_placeholders={
+                    "error": "a reserve-based forced charge is running; cancel it first"
+                },
+            )
+        return await self.async_write(
+            "backup_reserve_soc", round(percent), bounds=self.reserve_bounds()
+        )
+
     async def async_write(
         self,
         key: str,
@@ -212,8 +227,10 @@ class SungrowController:
         """Listen for controller state changes (force-charge state)."""
         self._listeners.append(update)
 
+        @callback
         def _remove() -> None:
-            self._listeners.remove(update)
+            if update in self._listeners:
+                self._listeners.remove(update)
 
         return _remove
 

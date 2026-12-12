@@ -501,6 +501,7 @@ class SungrowModbusHub:
                 self._last_io_end = time.monotonic()
                 self.stats.last_request_duration = self._last_io_end - started
             if response is None:
+                self.stats.timeouts += 1
                 raise SungrowTimeoutError(
                     f"{self._name}: empty response to {function} @ {address}"
                 )
@@ -711,6 +712,8 @@ class SungrowModbusHub:
                 if err.code not in TRANSIENT_CODES:
                     raise
                 last = err
+            except SungrowBackoffError:
+                raise
             except SungrowConnectionError as err:
                 last = err
             if self._closed:
@@ -775,11 +778,15 @@ class SungrowModbusHub:
                 self._last_io_end = time.monotonic()
                 self.stats.last_request_duration = self._last_io_end - started
 
-            self._consecutive_timeouts = 0
             if response is None:
+                self.stats.timeouts += 1
+                self._consecutive_timeouts += 1
+                if self._consecutive_timeouts >= 2 or not client.connected:
+                    self._drop_client()
                 raise SungrowTimeoutError(
                     f"{self._name}: empty response to {function} @ {address}"
                 )
+            self._consecutive_timeouts = 0
             if response.isError():
                 self.stats.exception_responses += 1
                 raise SungrowExceptionResponse(

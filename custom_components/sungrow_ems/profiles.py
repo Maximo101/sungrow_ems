@@ -25,7 +25,7 @@ Sungrow document: unverified).
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from enum import StrEnum
 from functools import lru_cache
@@ -94,7 +94,7 @@ class ModelProfile:
     family: ModelFamily
     model: str
     device_type_code: int | None
-    phases: int  # 1 or 3; from the family, confirmed live by IR 5002
+    phases: int  # 1 or 3; from the model family
     mppt_count: int
     #: Read blocks the model does not have (skipped instead of refused).
     skip_blocks: frozenset[str] = frozenset()
@@ -110,6 +110,17 @@ class ModelProfile:
     @property
     def known(self) -> bool:
         return self.family is not ModelFamily.UNKNOWN
+
+    def excluded_keys(self, block_keys: Mapping[str, Iterable[str]]) -> frozenset[str]:
+        """Register keys this model never publishes.
+
+        ``block_keys`` maps block names to their register keys. The result is
+        every key in a skipped block plus the unsupported keys.
+        """
+        keys = set(self.unsupported_keys)
+        for name in self.skip_blocks:
+            keys.update(block_keys.get(name, ()))
+        return frozenset(keys)
 
 
 def family_for(device_type_code: int | None) -> ModelFamily:

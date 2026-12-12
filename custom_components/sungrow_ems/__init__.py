@@ -18,6 +18,7 @@ send one upload on demand.
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from typing import Any
 
@@ -29,8 +30,13 @@ from homeassistant.core import (
     ServiceCall,
     ServiceResponse,
     SupportsResponse,
+    callback,
 )
-from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
+from homeassistant.exceptions import (
+    ConfigEntryNotReady,
+    HomeAssistantError,
+    ServiceValidationError,
+)
 from homeassistant.helpers import config_validation as cv, entity_registry as er
 from homeassistant.helpers.typing import ConfigType
 import voluptuous as vol
@@ -179,11 +185,13 @@ def _build_hub(
 
 
 async def _async_close_hubs(hubs: list[SungrowModbusHub]) -> None:
-    for hub in hubs:
+    async def _close_one(hub: SungrowModbusHub) -> None:
         try:
             await hub.async_close()
         except Exception:
             _LOGGER.debug("Error closing %s", hub.name, exc_info=True)
+
+    await asyncio.gather(*(_close_one(hub) for hub in hubs))
 
 
 async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
@@ -249,11 +257,7 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
 
     async def _async_set_reserve(call: ServiceCall) -> None:
         controller = _controllers(call)[0]
-        await controller.async_write(
-            "backup_reserve_soc",
-            int(call.data[ATTR_PERCENT]),
-            bounds=controller.reserve_bounds(),
-        )
+        await controller.async_set_backup_reserve(int(call.data[ATTR_PERCENT]))
 
     async def _async_force_start(call: ServiceCall) -> ServiceResponse:
         controller = _controllers(call)[0]
@@ -373,14 +377,28 @@ async def async_setup_entry(hass: HomeAssistant, entry: SungrowEmsConfigEntry) -
             failure_threshold=failure_threshold,
         )
 
-    # The inverter is required: without it nothing useful can be shown.
-    # Raises ConfigEntryNotReady (Home Assistant retries with backoff).
-    await inverter.async_config_entry_first_refresh()
-
-    if ihm is not None:
-        # The iHM is optional at startup: its entities start unavailable and
-        # recover on their own once it answers.
+    if ihm is None:
+        # Only the inverter is configured: without it nothing can be shown.
+        # Raises ConfigEntryNotReady (Home Assistant retries with backoff).
+        await inverter.async_config_entry_first_refresh()
+    else:
+        # Succeed whenever at least one configured device answers; the offline
+        # device's entities stay unavailable until it recovers.
+        await inverter.async_refresh()
         await ihm.async_refresh()
+        if not inverter.last_update_success and not ihm.last_update_success:
+            raise ConfigEntryNotReady(
+                "Neither inverter nor iHomeManager answered during setup "
+                f"(inverter: {inverter.last_exception}; iHM: {ihm.last_exception})"
+            )
+        if not inverter.last_update_success:
+            _LOGGER.warning(
+                "Inverter at %s:%s did not answer during setup; "
+                "its entities stay unavailable until it does (%s)",
+                data.get(CONF_INVERTER_HOST),
+                data.get(CONF_INVERTER_PORT, DEFAULT_INVERTER_PORT),
+                inverter.last_exception,
+            )
         if not ihm.last_update_success:
             _LOGGER.warning(
                 "iHomeManager at %s:%s did not answer during setup; "
@@ -404,6 +422,19 @@ async def async_setup_entry(hass: HomeAssistant, entry: SungrowEmsConfigEntry) -
         entry.async_on_unload(runtime.pvoutput.async_start())
 
     _enable_three_phase_entities_once(hass, entry, inverter)
+    if not entry.data.get(DATA_THREE_PHASE_ENABLED):
+        unsub_three_phase: list[Any] = []
+
+        @callback
+        def _maybe_enable_three_phase() -> None:
+            _enable_three_phase_entities_once(hass, entry, inverter)
+            if entry.data.get(DATA_THREE_PHASE_ENABLED) and unsub_three_phase:
+                unsub_three_phase.pop()()
+
+        unsub_three_phase.append(inverter.async_add_listener(_maybe_enable_three_phase))
+        entry.async_on_unload(
+            lambda: unsub_three_phase.pop()() if unsub_three_phase else None
+        )
 
     if get_option(entry, CONF_CONTROL_ENABLED, False):
         runtime.controller = SungrowController(

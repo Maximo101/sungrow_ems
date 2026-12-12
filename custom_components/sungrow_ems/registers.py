@@ -401,6 +401,11 @@ DRM_STATES: Final[Mapping[int, str]] = MappingProxyType(
     {code: f"DRM{code - 1}" for code in range(1, 10)}
 )
 
+#: [INV] V1.1.17 Table 4: forced-charging valid time (HR 33209).
+FORCED_CHARGE_DAYS: Final[Mapping[int, str]] = MappingProxyType(
+    {0: "Weekdays", 1: "Every day"}
+)
+
 
 def _bits(
     labels: Mapping[int, str], ranges: Iterable[tuple[int, int, str]] = ()
@@ -954,6 +959,29 @@ INVERTER_INPUT_REGISTERS: Final[tuple[Register, ...]] = (
     _inv("mb_bms_fault_1", 13074, U32),
     _inv("mb_bms_fault_2", 13076, U32),
     _inv("mb_bms_alarm_2", 13078, U32),
+    # --- Extended firmware strings [INV] V1.1.17 Table 3 (separate hourly
+    # blocks: some models/firmware refuse individual strings with 0x02) ------
+    _inv(
+        "mb_inverter_firmware",
+        13250,
+        UTF8,
+        length=15,
+        note="Inverter firmware package string (used as device sw_version when present).",
+    ),
+    _inv(
+        "mb_comm_module_firmware",
+        13265,
+        UTF8,
+        length=15,
+        note="Communication module (WiNet-S/S2) firmware string.",
+    ),
+    _inv(
+        "mb_battery_firmware",
+        13280,
+        UTF8,
+        length=15,
+        note="Battery firmware string.",
+    ),
 )
 
 # Holding registers (inverter and iHM) are read for diagnostics only.
@@ -1005,6 +1033,32 @@ INVERTER_HOLDING_REGISTERS: Final[tuple[Register, ...]] = (
     _inv_hold("mb_max_charging_power", 33047, U16, scale=0.01, unit="kW"),
     _inv_hold("mb_max_discharging_power", 33048, U16, scale=0.01, unit="kW"),
     _inv_hold("mb_charge_discharge_power_wide", 33148, U16, scale=0.01, unit="kW"),
+    # --- Forced-charging schedule [INV] V1.1.17 Table 4 numbering (Table 9
+    # in section 3.5 is shifted by one row and must not be used) -------------
+    _inv_hold("mb_forced_charge_enable", 33208, U16, options=ENABLE_AA_55),
+    _inv_hold("mb_forced_charge_days", 33209, U16, options=FORCED_CHARGE_DAYS),
+    _inv_hold(
+        "mb_forced_charge_1_start_hour", 33210, U16, valid_min=0.0, valid_max=23.0
+    ),
+    _inv_hold(
+        "mb_forced_charge_1_start_minute", 33211, U16, valid_min=0.0, valid_max=59.0
+    ),
+    _inv_hold("mb_forced_charge_1_end_hour", 33212, U16, valid_min=0.0, valid_max=23.0),
+    _inv_hold(
+        "mb_forced_charge_1_end_minute", 33213, U16, valid_min=0.0, valid_max=59.0
+    ),
+    _inv_hold("mb_forced_charge_1_target_soc", 33214, U16, unit="%", **_PCT),
+    _inv_hold(
+        "mb_forced_charge_2_start_hour", 33215, U16, valid_min=0.0, valid_max=23.0
+    ),
+    _inv_hold(
+        "mb_forced_charge_2_start_minute", 33216, U16, valid_min=0.0, valid_max=59.0
+    ),
+    _inv_hold("mb_forced_charge_2_end_hour", 33217, U16, valid_min=0.0, valid_max=23.0),
+    _inv_hold(
+        "mb_forced_charge_2_end_minute", 33218, U16, valid_min=0.0, valid_max=59.0
+    ),
+    _inv_hold("mb_forced_charge_2_target_soc", 33219, U16, unit="%", **_PCT),
 )
 
 IHM_INPUT_REGISTERS: Final[tuple[Register, ...]] = (
@@ -1147,11 +1201,15 @@ _BLOCK_SPECS: Final[tuple[tuple[str, Device, Table, int, int, int | None], ...]]
     ("inv_backup", _I, _IN, 5720, 5734, None),
     ("inv_system", _I, _IN, 13000, 13047, None),
     ("inv_faults", _I, _IN, 13050, 13079, None),
+    ("inv_fw_inverter", _I, _IN, 13250, 13264, _STATIC),
+    ("inv_fw_comm", _I, _IN, 13265, 13279, _STATIC),
+    ("inv_fw_battery", _I, _IN, 13280, 13294, _STATIC),
     # Inverter, FC03 (settings readback)
     ("inv_hold_ems", _I, _HO, 13050, 13100, _INV_SETTINGS),
     ("inv_hold_feed_in_wide", _I, _HO, 31222, 31222, _INV_SETTINGS),
     ("inv_hold_battery_limits", _I, _HO, 33042, 33048, _INV_SETTINGS),
     ("inv_hold_power_wide", _I, _HO, 33148, 33148, _INV_SETTINGS),
+    ("inv_hold_forced_charge", _I, _HO, 33208, 33219, _INV_SETTINGS),
     # iHM, FC04
     ("ihm_identity", _H, _IN, 8000, 8006, _STATIC),
     ("ihm_software", _H, _IN, 8318, 8332, _STATIC),

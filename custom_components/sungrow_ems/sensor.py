@@ -304,6 +304,7 @@ class PVOutputDonationStatusSensor(SungrowNamedEntity, SensorEntity):
 
     _attr_should_poll = False
     _attr_entity_category = EntityCategory.DIAGNOSTIC
+    _unrecorded_attributes = frozenset({"last_checked"})
 
     def __init__(
         self, coordinator: SungrowEmsCoordinator, uploader: PVOutputUploader
@@ -364,7 +365,7 @@ class PVOutputDonationStatusSensor(SungrowNamedEntity, SensorEntity):
         }
 
 
-class ForceChargeStateSensor(SungrowEmsEntity, SensorEntity):
+class ForceChargeStateSensor(SungrowNamedEntity, SensorEntity):
     """State of the force-charge state machine (control only).
 
     idle / charging / target_reached / aborted, with the session (method,
@@ -375,12 +376,17 @@ class ForceChargeStateSensor(SungrowEmsEntity, SensorEntity):
     _attr_device_class = SensorDeviceClass.ENUM
     _attr_entity_category = EntityCategory.DIAGNOSTIC
     _attr_icon = "mdi:battery-charging-high"
+    _attr_should_poll = False
 
     def __init__(
         self, coordinator: SungrowEmsCoordinator, controller: SungrowController
     ) -> None:
-        super().__init__(coordinator, "force_charge_state", "Force charge state")
         self._controller = controller
+        self._attr_unique_id = make_unique_id(
+            coordinator.config_entry, "force_charge_state"
+        )
+        self._attr_device_info = coordinator.device_info
+        self._set_names(coordinator.device, "Force charge state")
         self._attr_options = [str(s) for s in ForceChargeState]
 
     @property
