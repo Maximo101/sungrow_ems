@@ -10,7 +10,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from dataclasses import dataclass
 import logging
-from typing import Any
+from typing import Any, Final
 
 from homeassistant.config_entries import (
     ConfigEntry,
@@ -218,6 +218,29 @@ def _normalise(user_input: Mapping[str, Any]) -> dict[str, Any]:
     data[CONF_IHM_ENABLED] = bool(data.get(CONF_IHM_ENABLED))
     data.pop(CONF_PVOUTPUT_ENABLED, None)  # an option, not connection data
     return data
+
+
+#: Entry data keys set by the connection form; anything else in entry.data
+#: (such as the three-phase flag) is kept by a reconfigure.
+_CONNECTION_KEYS: Final = frozenset(
+    {
+        CONF_INVERTER_HOST,
+        CONF_INVERTER_PORT,
+        CONF_INVERTER_DEVICE_ID,
+        CONF_IHM_ENABLED,
+        CONF_IHM_HOST,
+        CONF_IHM_PORT,
+        CONF_IHM_DEVICE_ID,
+    }
+)
+
+
+def _reconfigured_data(
+    entry: ConfigEntry, user_input: Mapping[str, Any]
+) -> dict[str, Any]:
+    """New entry data: the form's connection settings plus the entry's flags."""
+    kept = {k: v for k, v in entry.data.items() if k not in _CONNECTION_KEYS}
+    return {**kept, **_normalise(user_input)}
 
 
 def _running_hub(
@@ -601,6 +624,8 @@ class SungrowEmsConfigFlow(_PVOutputSteps, ConfigFlow, domain=DOMAIN):
         super().__init__()
         self._data: dict[str, Any] = {}
         self._title = ""
+        #: Probe result of a reconfigure that found a different serial.
+        self._replacement: _ProbeInfo | None = None
         self._pv_init()
 
     async def async_step_user(
@@ -646,12 +671,16 @@ class SungrowEmsConfigFlow(_PVOutputSteps, ConfigFlow, domain=DOMAIN):
     async def async_step_reconfigure(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
-        """Change hosts, ports or unit IDs of an existing entry."""
+        """Change hosts, ports or unit IDs of an existing entry.
+
+        A different serial number means the inverter was replaced. That goes
+        through ``reconfigure_replaced`` for an explicit confirmation.
+        """
         entry = self._get_reconfigure_entry()
         errors: dict[str, str] = {}
         defaults: Mapping[str, Any] = user_input or entry.data
         if user_input is not None:
-            data = _normalise(user_input)
+            data = _reconfigured_data(entry, user_input)
             try:
                 info = await _async_probe(data, entry)
             except _ProbeError as err:
@@ -660,14 +689,56 @@ class SungrowEmsConfigFlow(_PVOutputSteps, ConfigFlow, domain=DOMAIN):
                 _LOGGER.exception("Unexpected error during Sungrow EMS reconfigure")
                 errors["base"] = "unknown"
             else:
-                await self.async_set_unique_id(info.serial)
-                self._abort_if_unique_id_mismatch(reason="unique_id_mismatch")
-                return self.async_update_reload_and_abort(entry, data=data)
+                if entry.unique_id is None or info.serial == entry.unique_id:
+                    return self.async_update_reload_and_abort(entry, data=data)
+                if self._serial_used_elsewhere(info.serial, entry):
+                    return self.async_abort(reason="already_configured")
+                self._data = data
+                self._replacement = info
+                return await self.async_step_reconfigure_replaced()
 
         return self.async_show_form(
             step_id="reconfigure",
             data_schema=_connection_schema(defaults),
             errors=errors,
+        )
+
+    async def async_step_reconfigure_replaced(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Confirm that the inverter was replaced (new serial number).
+
+        The entry keeps its unique ID (the first inverter's serial), so the
+        device and every entity keep their identity, history and statistics.
+        The device page shows the new model and serial after the reload.
+        """
+        entry = self._get_reconfigure_entry()
+        info = self._replacement
+        assert info is not None
+        if user_input is not None:
+            _LOGGER.info(
+                "Inverter replaced: serial %s -> %s (%s); entities are kept",
+                entry.unique_id,
+                info.serial,
+                info.model,
+            )
+            return self.async_update_reload_and_abort(entry, data=self._data)
+        return self.async_show_form(
+            step_id="reconfigure_replaced",
+            data_schema=vol.Schema({}),
+            description_placeholders={
+                "old_serial": str(entry.unique_id),
+                "new_serial": info.serial,
+                "model": info.model,
+            },
+        )
+
+    def _serial_used_elsewhere(self, serial: str, entry: ConfigEntry) -> bool:
+        """True when another entry already owns this inverter."""
+        return any(
+            other.unique_id == serial
+            for other in self._async_current_entries(include_ignore=False)
+            if other.entry_id != entry.entry_id
         )
 
     @staticmethod

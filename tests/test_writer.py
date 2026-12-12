@@ -214,3 +214,27 @@ def test_profiles() -> None:
     assert t.model == "SH20T" and t.mppt_count == 3
     assert "mb_battery_capacity_13039" in t.unsupported_keys
     assert profile_for(None).family is ModelFamily.UNKNOWN
+
+
+async def test_inverter_ems_writes_refused_behind_ihm(setup) -> None:
+    """CI2: SafeWriter refuses inverter 13050-13052 when an iHM endpoint is present."""
+    writer, inv, _ihm, clock, _sleeps, _healthy, _profile = setup
+    for key, val in (
+        ("inverter_ems_mode", 2),
+        ("inverter_charge_command", 0xAA),
+        ("inverter_charge_power", 5000),
+    ):
+        with pytest.raises(WriteRefused) as err:
+            await writer.async_write(key, val)
+        assert err.value.reason == "ihm_owns_inverter"
+    assert inv.writes == []
+
+    # Without an iHM endpoint, inverter EMS writes are allowed.
+    no_ihm = SafeWriter(
+        {WriteDevice.INVERTER: Endpoint(inv, 1)},
+        profile=lambda: profile_for(0xD1B),
+        sleep=lambda _s: __import__("asyncio").sleep(0),
+        clock=clock,
+    )
+    res = await no_ihm.async_write("inverter_ems_mode", 2)
+    assert res.verified

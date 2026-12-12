@@ -6,6 +6,7 @@ for an SH10RS (or SH20T) behind an iHM with a 38.6 kWh battery.
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from typing import Any
 
 from custom_components.sungrow_ems.registers import BLOCKS, Device
@@ -32,8 +33,15 @@ def synthetic_snapshot(
     reserve: int = 6,
     with_ihm: bool = True,
     with_ac22: bool = False,
+    serial: str = SERIAL,
+    lifetime: Mapping[int, int] | None = None,
+    ihm_lifetime: Mapping[int, int] | None = None,
 ) -> dict[str, Any]:
-    """Build a snapshot dict. ``device_type_code`` 0xE26 gives an SH20T."""
+    """Build a snapshot dict. ``device_type_code`` 0xE26 gives an SH20T.
+
+    ``lifetime`` / ``ihm_lifetime`` map the address of a U32 counter
+    (inverter / iHM input register) to its raw value (0.1 kWh units).
+    """
     three_phase = device_type_code >= 0xE00
     inv: dict[str, dict[int, int]] = {"input": {}, "holding": {}}
     ihm: dict[str, dict[int, int]] = {"input": {}, "holding": {}}
@@ -48,7 +56,7 @@ def synthetic_snapshot(
         inv["input"][address] = 0
 
     i, h = inv["input"], inv["holding"]
-    _put_string(i, 4990, 10, SERIAL)
+    _put_string(i, 4990, 10, serial)
     i[5000] = device_type_code
     i[5001] = 200 if three_phase else 100
     i[5002] = 1 if three_phase else 0
@@ -71,6 +79,8 @@ def synthetic_snapshot(
     h[33208], h[33209] = 0xAA, 1
     h[33210], h[33211], h[33212], h[33213], h[33214] = 11, 0, 14, 0, 100
     _put_string(i, 13250, 15, "TEST-ARM.V001")
+    for address, raw in (lifetime or {}).items():
+        _put_u32(i, address, raw)
 
     targets: list[dict[str, Any]] = [
         {
@@ -78,7 +88,7 @@ def synthetic_snapshot(
             "host": "inverter.test",
             "port": 502,
             "unit": 1,
-            "identity": {"device_type_code": device_type_code, "serial": SERIAL},
+            "identity": {"device_type_code": device_type_code, "serial": serial},
             "tables": {t: {str(a): w for a, w in v.items()} for t, v in inv.items()},
             # SH20T has three MPPTs: MPPT4 is refused. SH10RS: wide power reg.
             "rejected": {
@@ -104,6 +114,8 @@ def synthetic_snapshot(
         ih[8048] = 0xA7
         ih[8049] = 0x55
         ih[8050] = 0x55
+        for address, raw in (ihm_lifetime or {}).items():
+            _put_u32(ii, address, raw)
         targets.append(
             {
                 "name": "ihm",

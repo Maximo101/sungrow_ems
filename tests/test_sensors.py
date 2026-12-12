@@ -24,6 +24,7 @@ from custom_components.sungrow_ems.derived import (
     battery_energy,
     battery_status,
     compute_derived,
+    format_forced_charge_window,
     system_status,
 )
 from custom_components.sungrow_ems.diagnostics import (
@@ -38,9 +39,10 @@ PACKAGE = Path(sensor_types.__file__).parent
 
 
 def test_entity_counts() -> None:
-    # 161 register sensors + 2 poll status + 24 derived + 3 binary\n    # + 2 connection = 192
-    assert len(SENSOR_DESCRIPTIONS) == 163 == len(REGISTERS_BY_KEY)
-    assert len(DERIVED_SENSORS) == 24
+    # 178 register sensors + 2 poll status + 26 derived + 3 binary
+    # + 2 connection = 211
+    assert len(SENSOR_DESCRIPTIONS) == 178 == len(REGISTERS_BY_KEY)
+    assert len(DERIVED_SENSORS) == 26
     assert len(BINARY_SENSORS) == 3
     keys = [d.key for d in (*SENSOR_DESCRIPTIONS, *DERIVED_SENSORS, *BINARY_SENSORS)]
     assert len(keys) == len(set(keys))
@@ -381,4 +383,59 @@ async def test_diagnostics_are_redacted(
     assert blocks["inv_system"]["age_s"] is not None
     assert blocks["inv_system"]["refresh_interval"] is None
     assert blocks["inv_system"]["fail_streak"] == 0
+
+
+def test_power_averager_is_time_weighted() -> None:
+    """Irregular sample intervals are weighted by elapsed time, not sample count."""
+    avg = PowerAverager(window=120.0)
+    # 1000 W held for 100 s, then 3000 W burst at t=100 and t=101 (1 s).
+    avg.update(1000.0, 0.0)
+    avg.update(1000.0, 100.0)
+    avg.update(3000.0, 101.0)
+    # Trapezoidal integral: 1000*100 + 2000*1 = 102000 / 101 ≈ 1009.9 W
+    # (unweighted mean would have been 1666.7 W).
+    assert avg.mean is not None
+    assert 1000.0 < avg.mean < 1020.0
+
+
+def test_format_forced_charge_window() -> None:
+    assert (
+        format_forced_charge_window(11, 0, 14, 0, 100)
+        == "11:00\u201314:00 \u2192 100 %"
+    )
+    assert format_forced_charge_window(0, 0, 0, 0, 0) == "Not set"
+    assert format_forced_charge_window(None, 0, 14, 0, 100) is None
+
+
+async def test_diagnostics_redacts_pvoutput_extended_and_payload(
+    hass: HomeAssistant, aioclient_mock
+) -> None:
+    aioclient_mock.get(
+        "https://pvoutput.org/service/r2/getsystem.jsp",
+        text="Test,10000,230,1,200,Test,1,10000,Test,N,0,0,0,0,0,1",
+        headers={"X-Rate-Limit-Limit": "300", "X-Rate-Limit-Remaining": "299"},
+    )
+    entry = MockConfigEntry(
+        domain="sungrow_ems",
+        title="Sungrow SH10RS",
+        data={"inverter_host": "inverter.test", "ihm_enabled": False},
+        options={
+            "pvoutput_enabled": True,
+            "pvoutput_api_key": "secret-api-key",
+            "pvoutput_system_id": "99999",
+            "pvoutput_tier": "donation",
+            "pvoutput_v7": "sensor.my_private_entity",
+        },
+        unique_id=SERIAL,
+        version=1,
+        minor_version=4,
+    )
+    entry.add_to_hass(hass)
+    await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    diag = await async_get_config_entry_diagnostics(hass, entry)
+    text = json.dumps(diag, default=str)
+    assert "secret-api-key" not in text
+    assert "sensor.my_private_entity" not in text
+    assert diag["pvoutput"]["extended_entities"] == "**REDACTED**"
     assert diag["derived"]

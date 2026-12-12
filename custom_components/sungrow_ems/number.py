@@ -13,14 +13,11 @@ from typing import Any
 from homeassistant.components.number import NumberEntity, NumberMode
 from homeassistant.const import PERCENTAGE, EntityCategory, UnitOfElectricCurrent
 from homeassistant.core import HomeAssistant
-from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
-from .const import DOMAIN
 from .controller import SungrowController
 from .coordinator import SungrowEmsConfigEntry, SungrowEmsCoordinator
 from .entity import SungrowEmsEntity
-from .force_charge import Method
 
 PARALLEL_UPDATES = 1
 #: The AC22 setpoint is a holding register behind the WiNet-S: read it
@@ -80,18 +77,7 @@ class BackupReserveNumber(SungrowEmsEntity, NumberEntity):
         return {"min_soc": self._controller.value("mb_min_soc")}
 
     async def async_set_native_value(self, value: float) -> None:
-        fc = self._controller.force_charge
-        if fc.active and fc.session is not None and fc.session.method == Method.RESERVE:
-            raise ServiceValidationError(
-                translation_domain=DOMAIN,
-                translation_key="force_charge_invalid",
-                translation_placeholders={
-                    "error": "a reserve-based forced charge is running; cancel it first"
-                },
-            )
-        await self._controller.async_write(
-            "backup_reserve_soc", round(value), bounds=self._controller.reserve_bounds()
-        )
+        await self._controller.async_set_backup_reserve(value)
 
 
 class Ac22CurrentNumber(SungrowEmsEntity, NumberEntity):
@@ -106,6 +92,7 @@ class Ac22CurrentNumber(SungrowEmsEntity, NumberEntity):
     _attr_native_step = 0.1
     _attr_native_unit_of_measurement = UnitOfElectricCurrent.AMPERE
     _attr_should_poll = True
+    _unrecorded_attributes = frozenset({"approx_power_w"})
 
     def __init__(
         self, coordinator: SungrowEmsCoordinator, controller: SungrowController

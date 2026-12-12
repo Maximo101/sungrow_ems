@@ -37,8 +37,8 @@ def _reg(dtype: DataType, **kw: object) -> Register:
 
 def test_map_is_consistent() -> None:
     validate_map()
-    assert len(ALL_REGISTERS) == 163
-    assert len(BLOCKS) == 17
+    assert len(ALL_REGISTERS) == 178
+    assert len(BLOCKS) == 21
     assert len(REGISTERS_BY_KEY) == len(ALL_REGISTERS)
 
 
@@ -249,7 +249,7 @@ def test_inverter_settings_read_rarely() -> None:
         (Table.INPUT, 4950, 4951),  # Reserved since V1.1.7
         (Table.INPUT, 5117, 5133),  # MPPT 5-10, SH50~125CX only
         (Table.INPUT, 13200, 13207),  # Channel 2 meter, not on SH3.0-10RS
-        (Table.INPUT, 13250, 13369),  # Firmware info, not on SH3.0-10RS
+        (Table.INPUT, 13295, 13369),  # Remaining firmware info beyond 13250-13294
         (Table.HOLDING, 13001, 13001),  # DO configuration, not on SH3.0-10RS
         (Table.HOLDING, 13017, 13018),  # Forced startup (command), PV limit (SHT)
         (Table.HOLDING, 33274, 33274),  # Load rated power (needs DO)

@@ -438,3 +438,61 @@ async def test_three_phase_profile(
     inverter.calls.clear()
     await entry.runtime_data.inverter.async_refresh()
     assert 5115 not in inverter.addresses("read_input_registers")
+
+
+async def test_set_backup_reserve_service_refused_during_reserve_force_charge(
+    hass: HomeAssistant, inverter: FakeDevice
+) -> None:
+    """Service action shares the same reserve-force-charge guard as the number entity."""
+    inverter.set("mb_battery_soc", 400)
+    entry = _entry()
+    await _setup(hass, entry)
+    await hass.services.async_call(
+        DOMAIN,
+        "force_charge_start",
+        {"target_soc": 80, "method": "reserve"},
+        blocking=True,
+    )
+    with pytest.raises(ServiceValidationError, match="cancel it first"):
+        await hass.services.async_call(
+            DOMAIN, "set_backup_reserve", {"percent": 20}, blocking=True
+        )
+
+
+async def test_external_change_not_double_counted_across_coordinators(
+    hass: HomeAssistant, ihm: FakeDevice
+) -> None:
+    """Inverter polls must not increment iHM external-change count."""
+    entry = _entry()
+    await _setup(hass, entry)
+    await hass.services.async_call(
+        DOMAIN, "force_charge_start", {"target_soc": 90}, blocking=True
+    )
+    ihm.set("ihm_ems_mode", 1)
+    # One fresh iHM read of the changed mode -> count = 1 (still charging).
+    entry.runtime_data.ihm._block_last_read.clear()
+    await entry.runtime_data.ihm.async_refresh()
+    await hass.async_block_till_done()
+    assert hass.states.get(FC_STATE).state == "charging"
+    # Several inverter polls must NOT trigger abort (ihm_ems_mode has not been re-read).
+    for _ in range(4):
+        await entry.runtime_data.inverter.async_refresh()
+        await hass.async_block_till_done()
+    assert hass.states.get(FC_STATE).state == "charging"
+
+
+async def test_ihm_compulsory_caps_power_by_8151_when_8149_missing(
+    hass: HomeAssistant, ihm: FakeDevice
+) -> None:
+    """CI5: when 8149 is absent, 8151 acts as the upper bound as well as the default."""
+    ihm.set("ihm_battery_power_limit", 0xFFFFFFFF)  # sentinel -> missing
+    ihm.set("ihm_max_charge_power", 50)  # 5.0 kW
+    entry = _entry()
+    await _setup(hass, entry)
+    with pytest.raises(ServiceValidationError, match="at most 5 kW"):
+        await hass.services.async_call(
+            DOMAIN,
+            "force_charge_start",
+            {"target_soc": 90, "power_kw": 8.0},
+            blocking=True,
+        )

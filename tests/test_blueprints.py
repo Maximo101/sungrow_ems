@@ -69,3 +69,24 @@ def test_blueprint_renders_to_a_valid_automation(path: Path) -> None:
     config = rendered.async_substitute()
     config["alias"] = path.stem
     PLATFORM_SCHEMA(config)
+
+
+@pytest.mark.parametrize(
+    ("filename", "alert_id", "clear_id"),
+    [
+        ("grid_outage_alert.yaml", "outage", "restore"),
+        ("ev_charger_fault_alert.yaml", "fault", "clear"),
+    ],
+)
+def test_alert_blueprints_catch_unavailable_to_on(
+    filename: str, alert_id: str, clear_id: str
+) -> None:
+    """Alert triggers must fire on unavailable->on (restart during fault/outage),
+    while restore/clear must still require from: on."""
+    path = Path(__file__).parent.parent / "blueprints/automation/sungrow_ems" / filename
+    data: Any = yaml_util.load_yaml_dict(str(path))
+    by_id = {t["id"]: t for t in data["triggers"]}
+    assert by_id[alert_id]["to"] == "on"
+    assert "from" not in by_id[alert_id]
+    assert by_id[clear_id]["from"] == "on"
+    assert by_id[clear_id]["to"] == "off"

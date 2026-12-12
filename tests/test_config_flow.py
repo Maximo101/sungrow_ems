@@ -5,13 +5,16 @@ from __future__ import annotations
 from homeassistant.config_entries import SOURCE_USER, ConfigEntryState
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
+from homeassistant.helpers import device_registry as dr, entity_registry as er
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.sungrow_ems.const import (
     CONF_IHM_ENABLED,
     CONF_IHM_HOST,
     CONF_IHM_PORT,
+    CONF_INVERTER_HOST,
     CONF_INVERTER_SCAN_INTERVAL,
+    DATA_THREE_PHASE_ENABLED,
     DOMAIN,
 )
 
@@ -178,3 +181,118 @@ async def test_options_turn_control_on_and_off(
     assert entry.options["ac22_unit"] == 3  # kept for next time
     assert entry.runtime_data.controller is None
     assert hass.states.get("number.sungrow_ems_inverter_backup_reserve") is None
+
+
+NEW_SERIAL = "TEST0000002"
+NEW_HOST = "inverter-new.test"
+
+
+async def _reconfigure(
+    hass: HomeAssistant, entry: MockConfigEntry, user_input: dict
+) -> dict:
+    result = await entry.start_reconfigure_flow(hass)
+    assert result["type"] is FlowResultType.FORM
+    return await hass.config_entries.flow.async_configure(result["flow_id"], user_input)
+
+
+async def test_reconfigure_with_replaced_inverter(
+    hass: HomeAssistant, entry: MockConfigEntry, inverter: FakeDevice
+) -> None:
+    """SH10RS -> SH20T on a new address: confirm, then keep every identity."""
+    entry.add_to_hass(hass)
+    await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    entity_registry = er.async_get(hass)
+    unique_ids = {
+        e.unique_id: e.entity_id
+        for e in er.async_entries_for_config_entry(entity_registry, entry.entry_id)
+    }
+    assert unique_ids
+
+    inverter.set("mb_serial_number", NEW_SERIAL)
+    inverter.set("mb_device_type_code", 0xE26)  # SH20T
+    result = await _reconfigure(
+        hass, entry, {**ENTRY_DATA, CONF_INVERTER_HOST: NEW_HOST}
+    )
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "reconfigure_replaced"
+    assert result["description_placeholders"] == {
+        "old_serial": SERIAL,
+        "new_serial": NEW_SERIAL,
+        "model": "SH20T",
+    }
+    assert entry.data[CONF_INVERTER_HOST] == "inverter.test"  # nothing saved yet
+
+    result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
+    await hass.async_block_till_done()
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "reconfigure_successful"
+    assert entry.state is ConfigEntryState.LOADED
+    assert entry.unique_id == SERIAL
+    assert entry.data[CONF_INVERTER_HOST] == NEW_HOST
+
+    assert {
+        e.unique_id: e.entity_id
+        for e in er.async_entries_for_config_entry(entity_registry, entry.entry_id)
+    } == unique_ids
+    dev_reg = dr.async_get(hass)
+    ident = (DOMAIN, f"{SERIAL}_inverter")
+    device = (
+        dev_reg.async_get_device_by_identifier(ident)
+        if hasattr(dev_reg, "async_get_device_by_identifier")
+        else dev_reg.async_get_device(identifiers={ident})
+    )
+    assert device is not None
+    assert device.serial_number == NEW_SERIAL
+    assert device.model is not None and device.model.startswith("SH20T")
+    assert device.model == f"SH20T @ {NEW_HOST}"
+
+
+async def test_reconfigure_replaced_inverter_can_be_cancelled(
+    hass: HomeAssistant, entry: MockConfigEntry, inverter: FakeDevice
+) -> None:
+    entry.add_to_hass(hass)
+    inverter.set("mb_serial_number", NEW_SERIAL)
+    result = await _reconfigure(
+        hass, entry, {**ENTRY_DATA, CONF_INVERTER_HOST: NEW_HOST}
+    )
+    assert result["step_id"] == "reconfigure_replaced"
+    hass.config_entries.flow.async_abort(result["flow_id"])
+    assert entry.data[CONF_INVERTER_HOST] == "inverter.test"
+    assert entry.unique_id == SERIAL
+
+
+async def test_reconfigure_refuses_an_inverter_of_another_entry(
+    hass: HomeAssistant, entry: MockConfigEntry, inverter: FakeDevice
+) -> None:
+    entry.add_to_hass(hass)
+    other = MockConfigEntry(
+        domain=DOMAIN,
+        title="Sungrow SH20T",
+        data={**ENTRY_DATA, CONF_INVERTER_HOST: NEW_HOST},
+        unique_id=NEW_SERIAL,
+        version=1,
+        minor_version=4,
+    )
+    other.add_to_hass(hass)
+    inverter.set("mb_serial_number", NEW_SERIAL)
+    result = await _reconfigure(
+        hass, entry, {**ENTRY_DATA, CONF_INVERTER_HOST: NEW_HOST}
+    )
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "already_configured"
+    assert entry.data[CONF_INVERTER_HOST] == "inverter.test"
+
+
+async def test_reconfigure_keeps_the_three_phase_flag(
+    hass: HomeAssistant, entry: MockConfigEntry
+) -> None:
+    """A user who disabled the phase B/C sensors again is still respected."""
+    entry.add_to_hass(hass)
+    hass.config_entries.async_update_entry(
+        entry, data={**entry.data, DATA_THREE_PHASE_ENABLED: True}
+    )
+    result = await _reconfigure(hass, entry, dict(ENTRY_DATA))
+    await hass.async_block_till_done()
+    assert result["reason"] == "reconfigure_successful"
+    assert entry.data[DATA_THREE_PHASE_ENABLED] is True

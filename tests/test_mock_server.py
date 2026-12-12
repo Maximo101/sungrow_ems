@@ -178,7 +178,7 @@ async def test_dump_snapshot_round_trip(tmp_path: Path) -> None:
     assert soc["register_0based"] == 13022
     assert soc["name"] == "mb_battery_soc"
     assert (
-        rows[("inverter", "holding", 33214)]["name"] == "forced_charging_1_target_soc"
+        rows[("inverter", "holding", 33214)]["name"] == "mb_forced_charge_1_target_soc"
     )
     assert rows[("inverter", "input", 5115)]["status"] == "illegal_address"
     mode = rows[("ihm", "holding", 8048)]
