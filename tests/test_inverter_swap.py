@@ -129,11 +129,11 @@ def _unique_ids(hass: HomeAssistant, entry: MockConfigEntry) -> dict[str, str]:
     }
 
 
-def _inverter_device(hass: HomeAssistant) -> dr.DeviceEntry:
+def _inverter_device(hass: HomeAssistant, entry_id: str) -> dr.DeviceEntry:
     dev_reg = dr.async_get(hass)
     ident = (DOMAIN, f"{OLD_SERIAL}_inverter")
     device = (
-        dev_reg.async_get_device_by_identifier(ident)
+        dev_reg.async_get_device_by_identifier(ident, entry_id)
         if hasattr(dev_reg, "async_get_device_by_identifier")
         else dev_reg.async_get_device(identifiers={ident})
     )
@@ -191,7 +191,7 @@ async def _set_up_sh10rs(
         await hass.async_block_till_done()
         assert entry.state is ConfigEntryState.LOADED
 
-        device = _inverter_device(hass)
+        device = _inverter_device(hass, entry.entry_id)
         assert device.model is not None and device.model.startswith("SH10RS")
         assert device.serial_number == OLD_SERIAL
         assert device.model_id == "0x0D1B"
@@ -213,7 +213,7 @@ def _assert_sh20t(
 ) -> None:
     # Entry and device identity are kept; model and serial follow the hardware.
     assert entry.unique_id == OLD_SERIAL
-    device = _inverter_device(hass)
+    device = _inverter_device(hass, entry.entry_id)
     assert device.id == device_id
     assert device.name == "SH20T"
     assert device.model is not None and device.model.startswith("SH20T")

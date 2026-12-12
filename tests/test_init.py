@@ -606,3 +606,33 @@ async def test_inverter_firmware_13250_and_forced_charge_windows(
         == "11:00\u201314:00 \u2192 100 %"
     )
     assert hass.states.get(f"{INV}forced_charge_window_2").state == "Not set"
+
+
+async def test_device_registry_lookup_uses_two_arg_by_identifier_when_present(
+    hass: HomeAssistant, entry: MockConfigEntry, inverter: FakeDevice
+) -> None:
+    """HA 2026.10+ DeviceRegistry.async_get_device_by_identifier(identifier, config_entry_id)."""
+    await _setup(hass, entry)
+    dev_reg = dr.async_get(hass)
+    calls: list[tuple[tuple[str, str], str]] = []
+    orig_get = dev_reg.async_get_device
+
+    def _by_identifier(
+        identifier: tuple[str, str], config_entry_id: str
+    ) -> dr.DeviceEntry | None:
+        calls.append((identifier, config_entry_id))
+        return orig_get(identifiers={identifier})
+
+    dev_reg.async_get_device_by_identifier = _by_identifier  # type: ignore[attr-defined]
+    try:
+        inverter.set("mb_inverter_firmware", "PEARL-H_B000.V000.P069")
+        entry.runtime_data.inverter._block_last_read.clear()
+        await entry.runtime_data.inverter.async_refresh()
+        await hass.async_block_till_done()
+    finally:
+        delattr(dev_reg, "async_get_device_by_identifier")
+
+    assert calls == [((DOMAIN, f"{SERIAL}_inverter"), entry.entry_id)]
+    device = orig_get(identifiers={(DOMAIN, f"{SERIAL}_inverter")})
+    assert device is not None
+    assert device.sw_version == "PEARL-H_B000.V000.P069"

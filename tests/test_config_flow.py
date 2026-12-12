@@ -238,7 +238,7 @@ async def test_reconfigure_with_replaced_inverter(
     dev_reg = dr.async_get(hass)
     ident = (DOMAIN, f"{SERIAL}_inverter")
     device = (
-        dev_reg.async_get_device_by_identifier(ident)
+        dev_reg.async_get_device_by_identifier(ident, entry.entry_id)
         if hasattr(dev_reg, "async_get_device_by_identifier")
         else dev_reg.async_get_device(identifiers={ident})
     )
