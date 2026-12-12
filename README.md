@@ -14,30 +14,29 @@ A **100 % local** Home Assistant integration for Sungrow hybrid inverters and th
 > [!WARNING]
 > **Beta / pre-release.** Tested on one system so far (see [Tested hardware](#tested-hardware)). Please report what works and what doesn't on yours.
 
-## What's new in 0.2.0
+## What's new in 0.2.1
 
-0.2.0 is the first GitHub release since 0.1.8. It brings in everything from 0.1.9 and 0.1.10 (never published separately) plus the new opt-in control. Full detail per version is in the [CHANGELOG](CHANGELOG.md).
+0.2.1 is a reliability, efficiency and compatibility release on top of 0.2.0, plus new read-only sensors for firmware versions and the inverter's forced-charging schedule. Full detail per version is in the [CHANGELOG](CHANGELOG.md).
 
 **New**
-- **Opt-in control** (off by default): Backup reserve, iHM energy management mode, EV charger mode, AC22 charge current (unverified), and a **forced charge to a target SoC** that puts every setting back afterwards. See [Control](#control-opt-in-advanced).
-- **PVOutput.org upload** (optional, off by default): live status or a daily summary, with donation-mode extras (battery values b1–b5, v7–v12 from any entity) and a *Push to PVOutput now* action. See [PVOutput.org upload](#pvoutputorg-upload-optional).
-- **Model profiles** keyed by the inverter's model code, so single-phase SHxxRS and three-phase SHxxT models run through the same code. On a three-phase model the phase B/C sensors are enabled once and registers the model doesn't have are skipped.
-- **Register snapshot tool and mock server** for development (`scripts/dump_registers.py`, `tests/mock_modbus_server.py`).
-- Inverter power limitation readback (13088–13090, disabled by default) and more diagnostics (per-block age, temporary rejections, write log).
+- **Reconfigure after an inverter swap.** If **Reconfigure** sees a new serial number, it asks you to confirm that the inverter was replaced and keeps the entry, device, entities, history and statistics.
+- **Forced-charging schedule readback (HR 33208–33219, read-only).** Polled every 5 minutes, exposing *Forced charge schedule*, *Forced charge days*, and formatted *Forced charge window 1* / *Forced charge window 2* (`HH:MM–HH:MM → NN %` or `Not set`) diagnostic sensors.
+- **Extended firmware strings (IR 13250, 13265, 13280)** as three separate hourly blocks. When `13250` is reported, it populates the inverter device's `sw_version` (falling back to ARM firmware).
+- **Independent startup when the inverter is offline.** If an iHomeManager is configured and answers during setup while the inverter is offline, setup now succeeds and the inverter recovers automatically when it comes back (including one-time three-phase entity enabling).
 
-**Improved**
-- **Daily consumption is now a true energy balance**: PV + import − export − battery charge + battery discharge, with no efficiency factor. The old formula counted grid energy that went into the battery as house load (on a day with 18 kWh of grid charging it read 74.9 kWh against 58.4 kWh measured by the iHomeManager; it now reads 59.4). **Self sufficient** and **Purchased %** follow: battery energy counts as your own whatever charged it. See [Consumption and self-sufficiency](#consumption-and-self-sufficiency).
-- **Daily battery charge from grid** no longer flickers down by 0.1 kWh during the day.
-- Register map checked against inverter protocol **V1.1.17**. Running state, DRM state, protocol version and model names are decoded properly.
-- **Time until fully charged / discharged** show hours and minutes (*7h 27m*), with `minutes` and `finishes_at` attributes.
-- **PV split behind an iHM** now counts today's export correctly (it used the inverter's PV export counter, which reads 0 when the meter is on the iHM).
-- Inverter settings are read every 5 minutes instead of every minute, as the protocol asks for settings read through a WiNet-S.
-- A register that the WiNet-S rejects for a moment is no longer marked "not supported" for an hour.
-- Battery current/power (13021/13022) no longer drop −0.1 A / −1 W readings.
+**Improved & fixed**
+- **Reduced Recorder database churn:** high-churn live attributes (`backup_power`, `average_power_w`, `finishes_at`, `minutes`, `raw_reading`, `pending_outliers`, `source_value`, `last_checked`, `approx_power_w`) are now excluded from the recorder while remaining live in the UI and templates, and *Force charge state* no longer triggers unnecessary 10 s coordinator updates.
+- **Prevented cross-coordinator double-feeding:** `DerivedEngine` now gates `SpikeFilter`, `LeftRiemann` and `PowerAverager` on the originating coordinator and fresh timestamps, preventing a single corrupt iHM reading from falsely re-baselining `SpikeFilter` on inverter polls.
+- **Time-weighted battery power average:** *Time until fully charged / discharged* now weight power samples by elapsed time rather than sample count.
+- **Inverter swap while Home Assistant runs:** switching to a different model profile clears skipped blocks (such as MPPT 4 on three-phase models) and unsupported keys without needing a restart.
+- **Control & write safety hardening:** `sungrow_ems.set_backup_reserve` now shares the active reserve-force-charge guard; `SafeWriter` refuses inverter EMS writes (`13050–13052`) behind an iHM; external-change detection only counts fresh reads of the watched settings register; restore retries dismiss their persistent notification on success; `ihm_compulsory` caps explicit `power_kw` by `8151` when `8149` is missing.
+- **Home Assistant 2026.10+ compatibility & blueprints:** uses `DeviceRegistry.async_get_device_by_identifier` when available; *Grid outage* and *EV charger fault* blueprints now catch restarts during an active outage or fault (`unavailable` → `on`); Modbus reconnect backoff fails fast; `8052` invalid readings are ignored while `8051` is disabled; PVOutput extended entity IDs and upload payloads are redacted in diagnostics.
 
-### Upgrading from 0.1.8
+### Upgrading from 0.2.0
 
 - **Nothing is written to your devices** unless you turn on *Enable control* in the options.
+- No existing entity IDs or unique IDs changed, so history and the Energy dashboard carry over.
+- 17 new read-only diagnostic/schedule sensors are added on the inverter device (most disabled by default; *Forced charge schedule*, *Forced charge days*, and *Forced charge window 1 / 2* are enabled by default).
 - **With an iHomeManager**, *Total PV export*, *Daily direct consumption* and *Total direct consumption* are disabled once (they need a meter wired to the inverter and read 0 behind an iHM). Turn them back on if you want them; that is respected.
 - **Time until fully charged / discharged** are now text sensors. Home Assistant may offer to delete their old long-term statistics.
 - **iHM Device type** is now **Model** and shows *iHomeManager*. The entity ID is unchanged.
@@ -81,7 +80,7 @@ Every write goes through one guarded path: an allowlist of registers, the model'
 
 ## Key metrics
 
-A selection of the entities (some are disabled by default). With an iHomeManager there are 194 (135 without one), plus 2 with PVOutput and 2 to 5 with control on. The full list is in [docs/ENTITIES_MAP.md](docs/ENTITIES_MAP.md). Home Assistant shows each entity with its device name in front, e.g. *SH10RS Daily PV generation* or *iHM Battery SoC*. Entity IDs keep the `sungrow_ems_inverter_` / `sungrow_ems_ihomemanager_` prefixes whatever the devices are called.
+A selection of the entities (some are disabled by default). With an iHomeManager there are 211 (152 without one), plus 2 with PVOutput and 2 to 5 with control on. The full list is in [docs/ENTITIES_MAP.md](docs/ENTITIES_MAP.md). Home Assistant shows each entity with its device name in front, e.g. *SH10RS Daily PV generation* or *iHM Battery SoC*. Entity IDs keep the `sungrow_ems_inverter_` / `sungrow_ems_ihomemanager_` prefixes whatever the devices are called.
 
 | Metric | Entity | Unit | Source |
 |---|---|---|---|
@@ -147,7 +146,7 @@ A selection of the entities (some are disabled by default). With an iHomeManager
 | Gateway | iHomeManager, firmware SV930.001.00.P014 | Modbus TCP 503, unit ID 247 |
 | EV charger | Sungrow AC22E-01 | via iHomeManager |
 
-Version 0.2.0 ran on Home Assistant 2026.11.1 on this system. The test suite (180 tests) runs against a simulated inverter and iHomeManager, and against a Modbus TCP mock server seeded from a real register snapshot.
+Tested live on Home Assistant 2026.12.1 (maintainer's reference system). The test suite (193 tests) runs against a simulated inverter and iHomeManager, and against a Modbus TCP mock server seeded from a real register snapshot.
 
 Other SH-series hybrids that implement the *Communication Protocol of Residential and Small Industrial Hybrid Inverter* (V1.1.x) should work, since the register map follows the protocol, but they haven't been tested. Three-phase models (SHxxRT, SHxxT) are untested; the model profile enables their phase B/C sensors and skips registers they don't have. The SH10RS was tested for 0.2.0; an SH20T (three-phase) is being commissioned. **Reports from other models are very welcome.**
 

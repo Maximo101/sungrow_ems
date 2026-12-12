@@ -71,7 +71,6 @@ triggers:
   - trigger: state
     id: fault
     entity_id: !input fault_sensor
-    from: "off"
     to: "on"
     for: !input hold
   - trigger: state

@@ -1,6 +1,6 @@
-# Sungrow EMS — entity and register map (v0.2.0)
+# Sungrow EMS — entity and register map (v0.2.1)
 
-Every entity the integration creates, with the register (or formula) behind it. The four register tables and the block plan were **generated from the v0.2.0 code** (`registers.py`, `sensor_types.py`, `entity.default_entity_id`). The derived, binary, diagnostic and control sections were checked line by line against `derived.py`, `binary_sensor.py`, `sensor.py`, `number.py`, `select.py` and `force_charge.py`. Regenerated 2026-11-30; checked again against the code on 2026-12-04 (every row matched).
+Every entity the integration creates, with the register (or formula) behind it. Updated for **v0.2.1** (added extended firmware strings 13250/13265/13280 and forced-charging schedule readback 33208–33219 + formatted window sensors).
 
 Supersedes the v0.1.10 map. What changed in 0.2.0:
 - **Daily consumption** is now the AC energy balance `PV + import − export − 13040 + 13026` (no efficiency factor). The v0.1.10 formula subtracted only PV charging (13012) and multiplied discharge by 0.85.
@@ -15,11 +15,11 @@ Supersedes the v0.1.10 map. What changed in 0.2.0:
 
 | Install | Entities (control off) | Enabled by default |
 |---|---|---|
-| Inverter + iHM | **194** (+2 with PVOutput = 196) | 102 |
-| Inverter only | **135** (+2 with PVOutput = 137) | 67 |
+| Inverter + iHM | **211** (+2 with PVOutput = 213) | 106 |
+| Inverter only | **152** (+2 with PVOutput = 154) | 71 |
 
-194 = 163 register sensors (98 + 19 inverter, 34 + 12 iHM) + 2 *Last successful poll* + 24 derived sensors + 3 binary sensors + 2 *Connection*.
-135 = 117 inverter register sensors + 1 poll + 14 derived (the 10 iHM-only ones are skipped) + 2 binary (no EV charger fault) + 1 connection.
+211 = 178 register sensors (101 + 31 inverter, 34 + 12 iHM) + 2 *Last successful poll* + 26 derived sensors + 3 binary sensors + 2 *Connection*.
+152 = 132 inverter register sensors + 1 poll + 16 derived (the 10 iHM-only ones are skipped) + 2 binary (no EV charger fault) + 1 connection.
 
 With **Enable control** on, add: *Backup reserve* (number) and *Force charge state* (sensor); with an iHM also *Energy management mode* and *EV charger mode* (selects); with an AC22 unit set also *EV charge current* (number). That is +4 on the reference site (+5 with an AC22 unit). Turning control off removes them from the registry again.
 
@@ -48,10 +48,14 @@ Generated from `registers.BLOCKS`. Every register belongs to exactly one block (
 | `inv_backup` | inverter | FC04 input | 5720–5734 | 15 | every poll | 11 |
 | `inv_system` | inverter | FC04 input | 13000–13047 | 48 | every poll | 34 |
 | `inv_faults` | inverter | FC04 input | 13050–13079 | 30 | every poll | 15 |
+| `inv_fw_inverter` | inverter | FC04 input | 13250–13264 | 15 | 3600 s | 1 |
+| `inv_fw_comm` | inverter | FC04 input | 13265–13279 | 15 | 3600 s | 1 |
+| `inv_fw_battery` | inverter | FC04 input | 13280–13294 | 15 | 3600 s | 1 |
 | `inv_hold_ems` | inverter | FC03 holding | 13050–13100 | 51 | 300 s | 14 |
 | `inv_hold_feed_in_wide` | inverter | FC03 holding | 31222 | 1 | 300 s | 1 |
 | `inv_hold_battery_limits` | inverter | FC03 holding | 33042–33048 | 7 | 300 s | 3 |
 | `inv_hold_power_wide` | inverter | FC03 holding | 33148 | 1 | 300 s | 1 |
+| `inv_hold_forced_charge` | inverter | FC03 holding | 33208–33219 | 12 | 300 s | 12 |
 | `ihm_identity` | ihm | FC04 input | 8000–8006 | 7 | 3600 s | 5 |
 | `ihm_software` | ihm | FC04 input | 8318–8332 | 15 | 3600 s | 1 |
 | `ihm_system` | ihm | FC04 input | 8145–8179 | 35 | every poll | 14 |
@@ -62,7 +66,7 @@ Generated from `registers.BLOCKS`. Every register belongs to exactly one block (
 
 ## Register sensors
 
-### Inverter — input registers, FC04 (98)
+### Inverter — input registers, FC04 (101)
 
 | Key | Entity ID | Name | Unit | Default | Register | Block (refresh) | Source |
 |---|---|---|---|---|---|---|---|
@@ -164,8 +168,11 @@ Generated from `registers.BLOCKS`. Every register belongs to exactly one block (
 | `mb_bms_fault_1` | `sensor.sungrow_ems_inverter_bms_fault_1_code` | BMS fault 1 code | — | off ·diag | IR 13074–13075 U32 | `inv_faults` (every poll) | INV V1.1.17 |
 | `mb_bms_fault_2` | `sensor.sungrow_ems_inverter_bms_fault_2_code` | BMS fault 2 code | — | off ·diag | IR 13076–13077 U32 | `inv_faults` (every poll) | INV V1.1.17 |
 | `mb_bms_alarm_2` | `sensor.sungrow_ems_inverter_bms_alarm_2_code` | BMS alarm 2 code | — | off ·diag | IR 13078–13079 U32 | `inv_faults` (every poll) | INV V1.1.17 |
+| `mb_inverter_firmware` | `sensor.sungrow_ems_inverter_inverter_firmware` | Inverter firmware | — | off ·diag | IR 13250–13264 UTF8 | `inv_fw_inverter` (3600 s) | INV V1.1.17 |
+| `mb_comm_module_firmware` | `sensor.sungrow_ems_inverter_communication_module_firmware` | Communication module firmware | — | off ·diag | IR 13265–13279 UTF8 | `inv_fw_comm` (3600 s) | INV V1.1.17 |
+| `mb_battery_firmware` | `sensor.sungrow_ems_inverter_battery_firmware` | Battery firmware | — | off ·diag | IR 13280–13294 UTF8 | `inv_fw_battery` (3600 s) | INV V1.1.17 |
 
-### Inverter — holding registers, FC03 (settings readback) (19)
+### Inverter — holding registers, FC03 (settings readback) (31)
 
 | Key | Entity ID | Name | Unit | Default | Register | Block (refresh) | Source |
 |---|---|---|---|---|---|---|---|
@@ -188,6 +195,18 @@ Generated from `registers.BLOCKS`. Every register belongs to exactly one block (
 | `mb_max_charging_power` | `sensor.sungrow_ems_inverter_max_charging_power` | Max charging power | kW | on ·diag | HR 33047 U16 ×0.01 | `inv_hold_battery_limits` (300 s) | INV V1.1.17 |
 | `mb_max_discharging_power` | `sensor.sungrow_ems_inverter_max_discharging_power` | Max discharging power | kW | on ·diag | HR 33048 U16 ×0.01 | `inv_hold_battery_limits` (300 s) | INV V1.1.17 |
 | `mb_charge_discharge_power_wide` | `sensor.sungrow_ems_inverter_charge_discharge_power_wide_range` | Charge/discharge power (wide range) | kW | off ·diag | HR 33148 U16 ×0.01 | `inv_hold_power_wide` (300 s) | INV V1.1.17 |
+| `mb_forced_charge_enable` | `sensor.sungrow_ems_inverter_forced_charge_schedule` | Forced charge schedule | — | on ·diag | HR 33208 U16 | `inv_hold_forced_charge` (300 s) | INV V1.1.17 Table 4 |
+| `mb_forced_charge_days` | `sensor.sungrow_ems_inverter_forced_charge_days` | Forced charge days | — | on ·diag | HR 33209 U16 | `inv_hold_forced_charge` (300 s) | INV V1.1.17 Table 4 |
+| `mb_forced_charge_1_start_hour` | `sensor.sungrow_ems_inverter_forced_charge_1_start_hour` | Forced charge 1 start hour | — | off ·diag | HR 33210 U16 | `inv_hold_forced_charge` (300 s) | INV V1.1.17 Table 4 |
+| `mb_forced_charge_1_start_minute` | `sensor.sungrow_ems_inverter_forced_charge_1_start_minute` | Forced charge 1 start minute | — | off ·diag | HR 33211 U16 | `inv_hold_forced_charge` (300 s) | INV V1.1.17 Table 4 |
+| `mb_forced_charge_1_end_hour` | `sensor.sungrow_ems_inverter_forced_charge_1_end_hour` | Forced charge 1 end hour | — | off ·diag | HR 33212 U16 | `inv_hold_forced_charge` (300 s) | INV V1.1.17 Table 4 |
+| `mb_forced_charge_1_end_minute` | `sensor.sungrow_ems_inverter_forced_charge_1_end_minute` | Forced charge 1 end minute | — | off ·diag | HR 33213 U16 | `inv_hold_forced_charge` (300 s) | INV V1.1.17 Table 4 |
+| `mb_forced_charge_1_target_soc` | `sensor.sungrow_ems_inverter_forced_charge_1_target_soc` | Forced charge 1 target SoC | % | off ·diag | HR 33214 U16 | `inv_hold_forced_charge` (300 s) | INV V1.1.17 Table 4 |
+| `mb_forced_charge_2_start_hour` | `sensor.sungrow_ems_inverter_forced_charge_2_start_hour` | Forced charge 2 start hour | — | off ·diag | HR 33215 U16 | `inv_hold_forced_charge` (300 s) | INV V1.1.17 Table 4 |
+| `mb_forced_charge_2_start_minute` | `sensor.sungrow_ems_inverter_forced_charge_2_start_minute` | Forced charge 2 start minute | — | off ·diag | HR 33216 U16 | `inv_hold_forced_charge` (300 s) | INV V1.1.17 Table 4 |
+| `mb_forced_charge_2_end_hour` | `sensor.sungrow_ems_inverter_forced_charge_2_end_hour` | Forced charge 2 end hour | — | off ·diag | HR 33217 U16 | `inv_hold_forced_charge` (300 s) | INV V1.1.17 Table 4 |
+| `mb_forced_charge_2_end_minute` | `sensor.sungrow_ems_inverter_forced_charge_2_end_minute` | Forced charge 2 end minute | — | off ·diag | HR 33218 U16 | `inv_hold_forced_charge` (300 s) | INV V1.1.17 Table 4 |
+| `mb_forced_charge_2_target_soc` | `sensor.sungrow_ems_inverter_forced_charge_2_target_soc` | Forced charge 2 target SoC | % | off ·diag | HR 33219 U16 | `inv_hold_forced_charge` (300 s) | INV V1.1.17 Table 4 |
 
 ### iHomeManager — input registers, FC04 (34)
 
@@ -272,9 +291,11 @@ Computed by `DerivedEngine` on every update of either coordinator and at local m
 | `daily_consumption_from_pv_pct` | `sensor.sungrow_ems_inverter_daily_consumption_from_pv_percentage` | % | measurement | as above | PV split: share of PV to home. The three PV split percentages always add up to 100 |
 | `battery_usable_energy` | `sensor.sungrow_ems_inverter_battery_usable_energy` | kWh | measurement (energy_storage) | SoC 13023 (fallback iHM 8163); 13058, 13059, 13100; 13000; capacity | usable capacity = capacity × (13058 − 13059)/100 (full capacity if the limits are unknown); usable = usable capacity × max(SoC − reserve, 0)/100, reserve = 13100 on grid, 0 (Min SoC) when 13000 = 0x1000 (off grid). Capacity = `battery_capacity` option if > 0, else 8147, 13039, 5639 (first in 0 < x ≤ 200 kWh); no fixed fallback. On an SH20T 13039 is not published, so capacity comes from 8147. Attributes: `usable_capacity_kwh`, `stored_energy_kwh`, `reserved_energy_kwh`, `energy_to_full_kwh`, `discharge_floor`, `min_soc`, `max_soc`, `backup_reserve_soc`, `soc_limits_known` |
 | `battery_status` | `sensor.sungrow_ems_inverter_battery_status` | — | enum: Charging / Discharging / Idle | 13001 bits 1/2 (fallback sign of 5214, ±50 W idle band) | Power-flow bits decide; icon follows the state |
-| `battery_time_to_full` | `sensor.sungrow_ems_inverter_time_until_fully_charged` | — (text "7h 27m") | — | `battery_usable_energy` inputs, 5214 averaged over 120 s | energy to Max SoC ÷ average charge power, in minutes; unknown below 50 W or when not charging. Average is sample-weighted (`PowerAverager`). Attributes: `minutes`, `finishes_at`, `energy_to_full_kwh`, `average_power_w` |
-| `battery_time_to_empty` | `sensor.sungrow_ems_inverter_time_until_fully_discharged` | — (text) | — | as above | usable energy ÷ average discharge power. Attributes: `minutes`, `finishes_at`, `usable_energy_kwh`, `average_power_w`, `discharge_floor` |
+| `battery_time_to_full` | `sensor.sungrow_ems_inverter_time_until_fully_charged` | — (text "7h 27m") | — | `battery_usable_energy` inputs, 5214 averaged over 120 s | energy to Max SoC ÷ average charge power, in minutes; unknown below 50 W or when not charging. Average is time-weighted (`PowerAverager`). Attributes: `minutes`, `finishes_at`, `energy_to_full_kwh`, `average_power_w` (volatile attrs excluded from recorder) |
+| `battery_time_to_empty` | `sensor.sungrow_ems_inverter_time_until_fully_discharged` | — (text) | — | as above | usable energy ÷ average discharge power. Attributes: `minutes`, `finishes_at`, `usable_energy_kwh`, `average_power_w`, `discharge_floor` (volatile attrs excluded from recorder) |
 | `system_status` | `sensor.sungrow_ems_inverter_system_status` | — | — | 13001 | Bits 0–3 mapped to the YAML labels (`SYSTEM_STATUS_LABELS`), other combinations composed ("PV Generating / Load Active"); "Offline / Unavailable" when 13001 is missing (always available). Attributes: `code`, `core_code` and one flag per power-flow bit |
+| `forced_charge_window_1` | `sensor.sungrow_ems_inverter_forced_charge_window_1` | — (diagnostic) | — | HR 33210–33214 | Formatted forced-charge slot 1 (`HH:MM–HH:MM → NN %`, or `Not set` when all zero) |
+| `forced_charge_window_2` | `sensor.sungrow_ems_inverter_forced_charge_window_2` | — (diagnostic) | — | HR 33215–33219 | Formatted forced-charge slot 2 (`HH:MM–HH:MM → NN %`, or `Not set` when all zero) |
 
 ## Binary sensors (5, `binary_sensor.py`)
 

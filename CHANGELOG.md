@@ -1,11 +1,23 @@
 # Changelog
 
-## Unreleased
+## 0.2.1
 
 ### Added
 - **Reconfigure after an inverter swap.** If **Reconfigure** finds a different serial number, it asks you to confirm that the inverter was replaced. The entry, the device and every entity are kept, with their history and statistics. The device page then shows the new model and serial. Before, a new serial was refused.
+- **Extended firmware strings (13250, 13265, 13280)** as three separate hourly blocks (`inv_fw_inverter`, `inv_fw_comm`, `inv_fw_battery`) with diagnostic sensors (disabled by default). When `13250` is reported, it is used as the inverter device's `sw_version` (falling back to ARM firmware).
+- **Forced-charging schedule readback (HR 33208–33219, Table 4)** polled every 300 s (`inv_hold_forced_charge`), exposing *Forced charge schedule*, *Forced charge days*, and formatted *Forced charge window 1* / *Forced charge window 2* (`HH:MM–HH:MM → NN %` or `Not set`) diagnostic sensors.
+- **Independent startup when the inverter is offline.** If an iHomeManager is configured and answers during setup while the inverter is offline, setup now succeeds instead of blocking the iHM behind a retry loop; inverter entities recover automatically once the inverter comes back (including one-time three-phase entity enabling).
 
 ### Fixed
+- **Prevented double-feeding derived stateful calculators across coordinators.** `DerivedEngine` now gates `SpikeFilter`, `LeftRiemann` and `PowerAverager` on the originating coordinator and fresh timestamps, preventing a single corrupt iHM reading from falsely re-baselining `SpikeFilter` on subsequent inverter polls and reducing redundant state writes.
+- **Reduced Recorder database churn.** Added `_unrecorded_attributes` for live/high-churn attributes (`backup_power`, `average_power_w`, `finishes_at`, `minutes`, `raw_reading`, `pending_outliers`, `source_value`, `last_checked`, `approx_power_w`) and removed unnecessary 10 s coordinator polling from `ForceChargeStateSensor`.
+- **`set_backup_reserve` service guard.** The `sungrow_ems.set_backup_reserve` action now shares the same active reserve-force-charge guard as the *Backup reserve* number entity.
+- **Forced-charge robustness.** External-change detection now counts only fresh reads of the watched settings register (instead of double-counting across coordinators), restore-retry success dismisses the persistent notification, `ihm_compulsory` caps explicit `power_kw` against `8151` when `8149` is missing, and background tasks bind to the config entry.
+- **SafeWriter defence in depth.** `SafeWriter` now refuses writes to inverter EMS registers (`13050–13052`) whenever an iHomeManager endpoint is configured.
+- **Modbus & coordinator efficiency.** Reconnect backoff (`SungrowBackoffError`) no longer wastes retries, `response is None` updates timeout counters consistently, hubs close in parallel on unload/shutdown, `_identity_seen` is no longer latched before the device exists, `8052` invalid readings are ignored while `8051` is disabled (`0x55`), and `DeviceRegistry.async_get_device_by_identifier` is used when available (HA 2026.10+ compatibility).
+- **Time-weighted `PowerAverager`.** Battery time-to-full and time-to-empty estimates now weight power samples by elapsed time rather than sample count.
+- **Blueprints.** `grid_outage_alert.yaml` and `ev_charger_fault_alert.yaml` now trigger on `to: "on"` without requiring `from: "off"`, so restarts during an active outage or fault are caught (restore/clear still require `from: "on"`).
+- **Diagnostics redaction.** PVOutput `extended_entities` and `last_result.payload` are now redacted in diagnostics downloads.
 - Removed a stray pre-0.2.0 `test_init.py` from `custom_components/sungrow_ems/`.
 - **Reconfigure** no longer forgets that the phase B/C sensors were already enabled once, so it no longer turns them back on after you disabled them.
 - **Inverter swapped while Home Assistant runs.** When the model changes (for example SH10RS to SH20T), blocks the new model does not have are no longer reported as stale, and their old readings (MPPT 4) and the new model's unsupported values are cleared. Those sensors show unavailable instead of the old inverter's values. Before, this needed a restart.

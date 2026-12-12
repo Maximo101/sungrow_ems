@@ -80,7 +80,6 @@ triggers:
   - trigger: state
     id: outage
     entity_id: !input off_grid_sensor
-    from: "off"
     to: "on"
     for: !input hold
   - trigger: state
