@@ -33,3 +33,6 @@ home-assistant.log*
 snapshots/
 snapshot_*.json
 snapshot_*.csv
+
+# Release notes drafts (used as GitHub Release body; move previous ones to ../SS/)
+RELEASE_NOTES_*.md

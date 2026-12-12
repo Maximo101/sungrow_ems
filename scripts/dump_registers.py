@@ -138,25 +138,6 @@ INVERTER_EXTRA: tuple[Extra, ...] = (
             13018: ("pv_power_limitation_sht_only", 1),
         },
     ),
-    (
-        "holding",
-        33208,
-        33219,
-        {
-            33208: ("forced_charging_enable", 1),
-            33209: ("forced_charging_days", 1),
-            33210: ("forced_charging_1_start_h", 1),
-            33211: ("forced_charging_1_start_m", 1),
-            33212: ("forced_charging_1_end_h", 1),
-            33213: ("forced_charging_1_end_m", 1),
-            33214: ("forced_charging_1_target_soc", 1),
-            33215: ("forced_charging_2_start_h", 1),
-            33216: ("forced_charging_2_start_m", 1),
-            33217: ("forced_charging_2_end_h", 1),
-            33218: ("forced_charging_2_end_m", 1),
-            33219: ("forced_charging_2_target_soc", 1),
-        },
-    ),
     ("holding", 33274, 33274, {33274: ("load_rated_power", 1)}),
     (
         "input",
@@ -169,9 +150,6 @@ INVERTER_EXTRA: tuple[Extra, ...] = (
             13206: ("ch2_phase_c_active_power", 2),
         },
     ),
-    ("input", 13250, 13264, {13250: ("firmware_inverter", 15)}),
-    ("input", 13265, 13279, {13265: ("firmware_comm_module", 15)}),
-    ("input", 13280, 13294, {13280: ("firmware_battery", 15)}),
 )
 
 BATTERY_EXTRA: tuple[Extra, ...] = (
