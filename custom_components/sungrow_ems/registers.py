@@ -358,8 +358,19 @@ IHM_EMS_MODES: Final[Mapping[int, str]] = MappingProxyType(
     {1: "Self-consumption", 4: "VPP", 5: "Compulsory"}
 )
 
+#: [IHM] Table 3 item 21 (IR 8552) documents 1, 2, 3 and 6.
+#: Codes 4 and 5 pass through the AC011E/AC22E charger state (IR 21316,
+#: matching OCPP 1.6 SuspendedEVSE / SuspendedEV); code 5 confirmed in the
+#: field when an EV reaches its charge limit and stops drawing power.
 IHM_CHARGER_STATUS: Final[Mapping[int, str]] = MappingProxyType(
-    {1: "Idle", 2: "Standby", 3: "Charging", 6: "Charging completed"}
+    {
+        1: "Idle",
+        2: "Standby",
+        3: "Charging",
+        4: "Paused by charger",
+        5: "Paused by vehicle",
+        6: "Charging completed",
+    }
 )
 
 #: [IHM] Table 4 item 8 lists only 0xA0 Fast / 0xA1 Eco. iHM firmware
