@@ -7,6 +7,7 @@
 
 ### Fixed
 - **iHM `8052` invalid-reading noise on firmware `P023`.** On iHM `SV930.001.00.P023`, register `8051` reads raw `0` (not `0x55`) when active power limitation is off; the `8052` invalid-streak filter now skips `8052` whenever `8051 != 0xAA`.
+- **EV charger paused states (`8552` codes `4` and `5`).** Added `4: Paused by charger` and `5: Paused by vehicle` to `IHM_CHARGER_STATUS` (matching the AC011E/AC22E / OCPP 1.6 status codes passed through by the iHM). Stops *EV charger status* showing `Unknown (5)` and stops *EV charger fault* false-triggering when a vehicle reaches its charge limit or the charger pauses charging.
 
 ## 0.2.1
 

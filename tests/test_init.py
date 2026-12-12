@@ -97,6 +97,21 @@ async def test_binary_sensors_follow_the_registers(
     ):
         assert hass.states.get(entity_id).state == STATE_ON, entity_id
 
+    # Codes 4 and 5 (paused by charger / vehicle) are normal states, not faults.
+    for code, label in ((4, "Paused by charger"), (5, "Paused by vehicle")):
+        ihm.set("ihm_charger_status", code)
+        await _poll(hass)
+        assert (
+            hass.states.get("sensor.sungrow_ems_ihomemanager_ev_charger_status").state
+            == label
+        )
+        assert (
+            hass.states.get(
+                "binary_sensor.sungrow_ems_ihomemanager_ev_charger_fault"
+            ).state
+            == STATE_OFF
+        )
+
 
 async def test_battery_sensors(
     hass: HomeAssistant, entry: MockConfigEntry, inverter: FakeDevice

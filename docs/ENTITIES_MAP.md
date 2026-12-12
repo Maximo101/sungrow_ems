@@ -305,7 +305,7 @@ Computed by `DerivedEngine` on every update of either coordinator and at local m
 |---|---|---|---|---|---|
 | `off_grid` | `binary_sensor.sungrow_ems_inverter_off_grid_backup_mode` | — | on | 13000 | Running state is exactly 0x1000 (never a bitmask: `& 0x1000` also matches standby/fault states). Attributes: `running_state`, `running_state_code`, `backup_power` |
 | `inverter_fault` | `binary_sensor.sungrow_ems_inverter_inverter_fault` | problem | on | IR 13052, 13054, 13056, 13058, 13060, 13062, 13064, 13066, 13072, 13074, 13076 | Any fault word ≠ 0. Attributes `faults` and `alarms` (13050, 13068, 13070, 13078) list the set bits by name (`FAULT_BITS`) |
-| `ev_charger_fault` (iHM only) | `binary_sensor.sungrow_ems_ihomemanager_ev_charger_fault` | problem | on | 8552 | Charger status is not one of 1 Idle, 2 Standby, 3 Charging, 6 Charging completed (8, 9, 10 seen in the field) |
+| `ev_charger_fault` (iHM only) | `binary_sensor.sungrow_ems_ihomemanager_ev_charger_fault` | problem | on | 8552 | Charger status is not one of 1 Idle, 2 Standby, 3 Charging, 4 Paused by charger, 5 Paused by vehicle, 6 Charging completed (8, 9, 10 seen in the field) |
 | `inverter_connection` | `binary_sensor.sungrow_ems_inverter_connection` | connectivity (diagnostic) | on | poll health | Off once the coordinator has failed `failure_threshold` polls in a row; attribute `last_error` only while off |
 | `ihm_connection` (iHM only) | `binary_sensor.sungrow_ems_ihomemanager_connection` | connectivity (diagnostic) | on | poll health | As above |
 
