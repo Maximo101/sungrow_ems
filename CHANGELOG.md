@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.2.2
+
+### Added
+- **Free-energy / capped off-peak window tracker (optional, off by default).** Enable under **Settings → Devices & services → Sungrow EMS → Configure** and set a local window start, window end (overnight windows supported), and optional daily grid-import cap in kWh (0 = time window only). Creates three read-only, restart-safe entities — *Free energy active* (`binary_sensor`), *Free energy used* (`kWh`), and *Free energy remaining* (`kWh`) — and removes them again if turned off. To change the window or cap later, open **Configure** again.
+
+### Fixed
+- **iHM `8052` invalid-reading noise on firmware `P023`.** On iHM `SV930.001.00.P023`, register `8051` reads raw `0` (not `0x55`) when active power limitation is off; the `8052` invalid-streak filter now skips `8052` whenever `8051 != 0xAA`.
+
 ## 0.2.1
 
 ### Added

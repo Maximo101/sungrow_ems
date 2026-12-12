@@ -13,8 +13,10 @@ from homeassistant.components.sensor import (
     SensorDeviceClass,
     SensorEntity,
     SensorEntityDescription,
+    SensorExtraStoredData,
+    SensorStateClass,
 )
-from homeassistant.const import EntityCategory
+from homeassistant.const import EntityCategory, UnitOfEnergy
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
@@ -23,9 +25,19 @@ from homeassistant.helpers.typing import StateType
 from .const import DOMAIN
 from .controller import SungrowController
 from .coordinator import SungrowEmsConfigEntry, SungrowEmsCoordinator
-from .derived import async_build_derived_sensors
+from .derived import (
+    DailyMeterExtraStoredData,
+    _f,
+    _parse_date,
+    async_build_derived_sensors,
+)
 from .entity import SungrowEmsEntity, SungrowNamedEntity, make_unique_id
 from .force_charge import ForceChargeState
+from .free_energy import (
+    FREE_ENERGY_REMAINING_KEY,
+    FREE_ENERGY_USED_KEY,
+    FreeEnergyTracker,
+)
 from .profiles import THREE_PHASE_KEYS
 from .pvoutput import PVOutputUploader
 from .registers import Device
@@ -77,6 +89,19 @@ async def async_setup_entry(
         entities.append(
             ForceChargeStateSensor(runtime.ihm or runtime.inverter, runtime.controller)
         )
+
+    if runtime.free_energy is not None:
+        fe_coord = runtime.ihm or runtime.inverter
+        entities.append(FreeEnergyUsedSensor(fe_coord, runtime.free_energy))
+        entities.append(FreeEnergyRemainingSensor(fe_coord, runtime.free_energy))
+    else:
+        registry = er.async_get(hass)
+        for key in (FREE_ENERGY_USED_KEY, FREE_ENERGY_REMAINING_KEY):
+            stale = registry.async_get_entity_id(
+                "sensor", DOMAIN, make_unique_id(entry, key)
+            )
+            if stale is not None:
+                registry.async_remove(stale)
 
     if runtime.pvoutput is not None:
         entities.append(PVOutputLastUploadSensor(runtime.inverter, runtime.pvoutput))
@@ -407,3 +432,113 @@ class ForceChargeStateSensor(SungrowNamedEntity, SensorEntity):
         self.async_on_remove(
             self._controller.async_add_listener(self.async_write_ha_state)
         )
+
+
+class FreeEnergyUsedSensor(SungrowNamedEntity, RestoreSensor):
+    """Grid import accumulated inside today's free-energy window (kWh)."""
+
+    _attr_device_class = SensorDeviceClass.ENERGY
+    _attr_state_class = SensorStateClass.TOTAL
+    _attr_native_unit_of_measurement = UnitOfEnergy.KILO_WATT_HOUR
+    _attr_suggested_display_precision = 2
+    _attr_icon = "mdi:counter"
+    _attr_should_poll = False
+    _unrecorded_attributes = frozenset({"last_source"})
+
+    def __init__(
+        self, coordinator: SungrowEmsCoordinator, tracker: FreeEnergyTracker
+    ) -> None:
+        self._tracker = tracker
+        self._attr_unique_id = make_unique_id(
+            coordinator.config_entry, FREE_ENERGY_USED_KEY
+        )
+        self._attr_device_info = coordinator.device_info
+        self._set_names(coordinator.device, "Free energy used")
+
+    async def async_added_to_hass(self) -> None:
+        await super().async_added_to_hass()
+        used: float | None = None
+        last_source: float | None = None
+        period = None
+        last_extra = await self.async_get_last_extra_data()
+        if last_extra is not None:
+            data = last_extra.as_dict()
+            sensor_data = SensorExtraStoredData.from_dict(data)
+            used = _f(sensor_data.native_value) if sensor_data is not None else None
+            last_source = _f(data.get("last_source"))
+            period = _parse_date(data.get("period"))
+        self._tracker.restore(used_kwh=used, last_source=last_source, period=period)
+        self.async_on_remove(self._tracker.add_listener(self.async_write_ha_state))
+
+    @property
+    def extra_restore_state_data(self) -> DailyMeterExtraStoredData:
+        return DailyMeterExtraStoredData(
+            native_value=self.native_value,
+            native_unit_of_measurement=self.native_unit_of_measurement,
+            last_source=self._tracker.last_source,
+            period=self._tracker.period.isoformat() if self._tracker.period else None,
+        )
+
+    @property
+    def available(self) -> bool:
+        return self._tracker.is_ready
+
+    @property
+    def last_reset(self) -> datetime:
+        return self._tracker.day_start
+
+    @property
+    def native_value(self) -> float | None:
+        if not self._tracker.is_ready:
+            return None
+        return round(self._tracker.used_kwh, 3)
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        return {
+            "window_start": self._tracker.settings.start.strftime("%H:%M"),
+            "window_end": self._tracker.settings.end.strftime("%H:%M"),
+            "last_source": self._tracker.last_source,
+        }
+
+
+class FreeEnergyRemainingSensor(SungrowNamedEntity, SensorEntity):
+    """Remaining kWh before the configured free-energy daily cap is reached."""
+
+    _attr_device_class = SensorDeviceClass.ENERGY
+    _attr_state_class = SensorStateClass.MEASUREMENT
+    _attr_native_unit_of_measurement = UnitOfEnergy.KILO_WATT_HOUR
+    _attr_suggested_display_precision = 2
+    _attr_icon = "mdi:gauge"
+    _attr_should_poll = False
+
+    def __init__(
+        self, coordinator: SungrowEmsCoordinator, tracker: FreeEnergyTracker
+    ) -> None:
+        self._tracker = tracker
+        self._attr_unique_id = make_unique_id(
+            coordinator.config_entry, FREE_ENERGY_REMAINING_KEY
+        )
+        self._attr_device_info = coordinator.device_info
+        self._set_names(coordinator.device, "Free energy remaining")
+
+    @property
+    def available(self) -> bool:
+        return self._tracker.is_ready and self._tracker.remaining_kwh is not None
+
+    @property
+    def native_value(self) -> float | None:
+        return self._tracker.remaining_kwh
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        return {
+            "cap_kwh": self._tracker.settings.cap_kwh
+            if self._tracker.settings.cap_kwh > 0
+            else None,
+            "cap_reached": self._tracker.cap_reached,
+        }
+
+    async def async_added_to_hass(self) -> None:
+        await super().async_added_to_hass()
+        self.async_on_remove(self._tracker.add_listener(self.async_write_ha_state))

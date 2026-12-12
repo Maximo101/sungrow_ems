@@ -28,10 +28,13 @@ from homeassistant.components.binary_sensor import (
 )
 from homeassistant.const import EntityCategory
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
+from .const import DOMAIN
 from .coordinator import SungrowEmsConfigEntry, SungrowEmsCoordinator, SungrowEmsData
-from .entity import SungrowEmsEntity
+from .entity import SungrowEmsEntity, SungrowNamedEntity, make_unique_id
+from .free_energy import FREE_ENERGY_ACTIVE_KEY, FreeEnergyTracker
 from .registers import (
     FAULT_BITS,
     IHM_CHARGER_STATUS,
@@ -171,13 +174,26 @@ async def async_setup_entry(
 ) -> None:
     """Set up binary sensors."""
     runtime = entry.runtime_data
-    entities: list[SungrowBinarySensor] = []
+    entities: list[BinarySensorEntity] = []
     for description in BINARY_SENSORS:
         coordinator = runtime.coordinator_for(description.device)
         if coordinator is not None:
             entities.append(SungrowBinarySensor(coordinator, description))
-    connections = [SungrowConnectionSensor(c) for c in runtime.coordinators]
-    async_add_entities([*entities, *connections])
+    entities.extend(SungrowConnectionSensor(c) for c in runtime.coordinators)
+    if runtime.free_energy is not None:
+        entities.append(
+            FreeEnergyActiveBinarySensor(
+                runtime.ihm or runtime.inverter, runtime.free_energy
+            )
+        )
+    else:
+        registry = er.async_get(hass)
+        stale = registry.async_get_entity_id(
+            "binary_sensor", DOMAIN, make_unique_id(entry, FREE_ENERGY_ACTIVE_KEY)
+        )
+        if stale is not None:
+            registry.async_remove(stale)
+    async_add_entities(entities)
 
 
 class SungrowBinarySensor(SungrowEmsEntity, BinarySensorEntity):
@@ -264,3 +280,40 @@ class SungrowConnectionSensor(SungrowEmsEntity, BinarySensorEntity):
             return None
         error = self.coordinator.last_exception
         return {"last_error": str(error) if error is not None else None}
+
+
+class FreeEnergyActiveBinarySensor(SungrowNamedEntity, BinarySensorEntity):
+    """On while local time is inside the configured free-energy window and below cap."""
+
+    _attr_should_poll = False
+    _unrecorded_attributes = frozenset({"used_kwh", "remaining_kwh"})
+
+    def __init__(
+        self, coordinator: SungrowEmsCoordinator, tracker: FreeEnergyTracker
+    ) -> None:
+        self._tracker = tracker
+        self._attr_unique_id = make_unique_id(
+            coordinator.config_entry, FREE_ENERGY_ACTIVE_KEY
+        )
+        self._attr_device_info = coordinator.device_info
+        self._set_names(coordinator.device, "Free energy active")
+
+    @property
+    def available(self) -> bool:
+        return True
+
+    @property
+    def is_on(self) -> bool:
+        return self._tracker.active
+
+    @property
+    def icon(self) -> str:
+        return "mdi:flash-auto" if self._tracker.active else "mdi:flash-off"
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        return self._tracker.attributes()
+
+    async def async_added_to_hass(self) -> None:
+        await super().async_added_to_hass()
+        self.async_on_remove(self._tracker.add_listener(self.async_write_ha_state))

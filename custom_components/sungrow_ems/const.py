@@ -251,3 +251,17 @@ ATTR_METHOD: Final = "method"
 #: Entry data flag: phase B/C sensors were enabled once for a three-phase
 #: inverter (re-disabling them afterwards is respected).
 DATA_THREE_PHASE_ENABLED: Final = "three_phase_entities_enabled"
+
+# ---------------------------------------------------------------------------
+# Free-energy / capped off-peak window (optional, off by default).
+# Stored in entry.options. Purely local & read-only.
+# ---------------------------------------------------------------------------
+CONF_FREE_ENERGY_ENABLED: Final = "free_energy_enabled"
+CONF_FREE_ENERGY_START: Final = "free_energy_start"
+CONF_FREE_ENERGY_END: Final = "free_energy_end"
+CONF_FREE_ENERGY_CAP: Final = "free_energy_cap"
+
+DEFAULT_FREE_ENERGY_START: Final = "11:00:00"
+DEFAULT_FREE_ENERGY_END: Final = "14:00:00"
+DEFAULT_FREE_ENERGY_CAP: Final = 0.0  # 0 = no cap (time window only)
+MAX_FREE_ENERGY_CAP: Final = 500.0

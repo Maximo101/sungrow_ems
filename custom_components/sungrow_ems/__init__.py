@@ -54,6 +54,7 @@ from .const import (
     CONF_DISCHARGE_EFFICIENCY,
     CONF_FAILURE_THRESHOLD,
     CONF_FORCE_CHARGE_TIMEOUT,
+    CONF_FREE_ENERGY_ENABLED,
     CONF_IHM_DEVICE_ID,
     CONF_IHM_ENABLED,
     CONF_IHM_HOST,
@@ -104,6 +105,7 @@ from .coordinator import (
 )
 from .derived import DerivedEngine
 from .force_charge import Method
+from .free_energy import FreeEnergySettings, FreeEnergyTracker
 from .modbus import SungrowModbusHub
 from .profiles import THREE_PHASE_KEYS
 from .pvoutput import PVOutputSettings, PVOutputUploader
@@ -412,6 +414,12 @@ async def async_setup_entry(hass: HomeAssistant, entry: SungrowEmsConfigEntry) -
     runtime.derived = DerivedEngine(hass, entry, inverter, ihm)
     entry.runtime_data = runtime
     entry.async_on_unload(runtime.derived.async_start())
+
+    if get_option(entry, CONF_FREE_ENERGY_ENABLED, False):
+        runtime.free_energy = FreeEnergyTracker(
+            hass, entry, runtime, FreeEnergySettings.from_options(entry.options)
+        )
+        entry.async_on_unload(runtime.free_energy.async_start())
 
     if get_option(entry, CONF_PVOUTPUT_ENABLED, False):
         # Optional cloud upload. It only reads the snapshots above; a PVOutput

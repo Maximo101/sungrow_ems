@@ -146,7 +146,8 @@
       "pvoutput_rate_limited": "PVOutput's hourly request limit has been reached. Try again later.",
       "pvoutput_invalid_system": "PVOutput did not accept the system ID.",
       "pvoutput_cannot_connect": "Could not reach pvoutput.org. Check the internet connection of Home Assistant.",
-      "pvoutput_donation_not_active": "PVOutput reports that this API key is not in donation mode (60 requests per hour). Choose \"Free account\", or donate on pvoutput.org first."
+      "pvoutput_donation_not_active": "PVOutput reports that this API key is not in donation mode (60 requests per hour). Choose \"Free account\", or donate on pvoutput.org first.",
+      "free_energy_same_time": "Window start and end must be different times."
     },
     "abort": {
       "already_configured": "This inverter is already configured.",
@@ -169,6 +170,7 @@
           "spike_max_jump": "Spike filter: largest accepted jump",
           "spike_max_daily": "Spike filter: largest plausible daily total",
           "spike_rebaseline_count": "Spike filter: readings needed to accept a new baseline",
+          "free_energy_enabled": "Enable free-energy window tracker",
           "control_enabled": "Enable control (advanced)",
           "pvoutput_enabled": "Enable PVOutput"
         },
@@ -183,8 +185,23 @@
           "spike_max_jump": "Grid Import/Export Safe ignore a single step larger than this (kWh). Default 50.",
           "spike_max_daily": "Daily Consumption treats a daily import or export above this as corrupt and uses 0 instead. Default 200.",
           "spike_rebaseline_count": "After this many consecutive, consistent out-of-range readings the Safe meters accept the new value instead of holding the old one forever. Default 3.",
+          "free_energy_enabled": "Track grid import during a daily free-energy or capped off-peak window and expose a Free energy active binary sensor plus Used and Remaining sensors. Read-only and purely local.",
           "control_enabled": "Off by default: the integration only reads. When on, a small set of settings can be written (Backup reserve, iHM energy management mode, EV charger mode, AC22 charge current, forced charge). Every write is range-checked, rate-limited, skipped when nothing changes and read back to confirm. The next step has the control settings.",
           "pvoutput_enabled": "Upload solar and consumption data to PVOutput.org. When on, the next steps ask for the account, schedule and values."
+        }
+      },
+      "free_energy": {
+        "title": "Free-energy window",
+        "description": "Set your daily free-energy or capped off-peak window. To change these values later, open Configure again.",
+        "data": {
+          "free_energy_start": "Window start",
+          "free_energy_end": "Window end",
+          "free_energy_cap": "Daily import cap"
+        },
+        "data_description": {
+          "free_energy_start": "Local time when the window begins.",
+          "free_energy_end": "Local time when the window ends. Overnight windows (end earlier than start) are supported.",
+          "free_energy_cap": "Maximum grid import (kWh) during the window before Free energy active turns off. 0 = no cap (time window only). Set slightly below your retailer's limit to leave a safety margin."
         }
       },
       "control": {
@@ -290,7 +307,8 @@
       "pvoutput_rate_limited": "PVOutput's hourly request limit has been reached. Try again later.",
       "pvoutput_invalid_system": "PVOutput did not accept the system ID.",
       "pvoutput_cannot_connect": "Could not reach pvoutput.org. Check the internet connection of Home Assistant.",
-      "pvoutput_donation_not_active": "PVOutput reports that this API key is not in donation mode (60 requests per hour). Choose \"Free account\", or donate on pvoutput.org first."
+      "pvoutput_donation_not_active": "PVOutput reports that this API key is not in donation mode (60 requests per hour). Choose \"Free account\", or donate on pvoutput.org first.",
+      "free_energy_same_time": "Window start and end must be different times."
     }
   },
   "selector": {

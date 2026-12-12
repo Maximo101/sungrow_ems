@@ -44,6 +44,10 @@ from .const import (
     CONF_CONTROL_ENABLED,
     CONF_FAILURE_THRESHOLD,
     CONF_FORCE_CHARGE_TIMEOUT,
+    CONF_FREE_ENERGY_CAP,
+    CONF_FREE_ENERGY_ENABLED,
+    CONF_FREE_ENERGY_END,
+    CONF_FREE_ENERGY_START,
     CONF_IHM_DEVICE_ID,
     CONF_IHM_ENABLED,
     CONF_IHM_HOST,
@@ -73,6 +77,9 @@ from .const import (
     DEFAULT_BATTERY_CAPACITY_OPTION,
     DEFAULT_FAILURE_THRESHOLD,
     DEFAULT_FORCE_CHARGE_TIMEOUT,
+    DEFAULT_FREE_ENERGY_CAP,
+    DEFAULT_FREE_ENERGY_END,
+    DEFAULT_FREE_ENERGY_START,
     DEFAULT_IHM_DEVICE_ID,
     DEFAULT_IHM_PORT,
     DEFAULT_IHM_REQUEST_INTERVAL,
@@ -94,6 +101,7 @@ from .const import (
     MAX_BATTERY_CAPACITY,
     MAX_FAILURE_THRESHOLD,
     MAX_FORCE_CHARGE_TIMEOUT,
+    MAX_FREE_ENERGY_CAP,
     MAX_IHM_REQUEST_INTERVAL,
     MAX_RETRIES,
     MAX_SCAN_INTERVAL,
@@ -760,6 +768,8 @@ class SungrowEmsOptionsFlow(_PVOutputSteps, OptionsFlowWithReload):
         super().__init__()
         self._general: dict[str, Any] = {}
         self._control: dict[str, Any] = {}
+        self._free_energy_enabled = False
+        self._free_energy: dict[str, Any] = {}
         self._pv_enabled = False
         self._pv = {}
         self._pv_system_name = None
@@ -769,6 +779,7 @@ class SungrowEmsOptionsFlow(_PVOutputSteps, OptionsFlowWithReload):
     ) -> ConfigFlowResult:
         if user_input is not None:
             self._general = _normalise_options(user_input)
+            self._free_energy_enabled = bool(user_input.get(CONF_FREE_ENERGY_ENABLED))
             self._pv_enabled = bool(user_input.get(CONF_PVOUTPUT_ENABLED))
             if user_input.get(CONF_CONTROL_ENABLED):
                 return await self.async_step_control()
@@ -782,6 +793,7 @@ class SungrowEmsOptionsFlow(_PVOutputSteps, OptionsFlowWithReload):
 
         current = {
             **_OPTION_DEFAULTS,
+            CONF_FREE_ENERGY_ENABLED: False,
             CONF_PVOUTPUT_ENABLED: False,
             CONF_CONTROL_ENABLED: False,
             **self.config_entry.options,
@@ -810,6 +822,7 @@ class SungrowEmsOptionsFlow(_PVOutputSteps, OptionsFlowWithReload):
                 vol.Required(CONF_SPIKE_REBASELINE_COUNT): _number(
                     MIN_SPIKE_REBASELINE_COUNT, MAX_SPIKE_REBASELINE_COUNT, 1
                 ),
+                vol.Required(CONF_FREE_ENERGY_ENABLED): BooleanSelector(),
                 vol.Required(CONF_CONTROL_ENABLED): BooleanSelector(),
                 vol.Required(CONF_PVOUTPUT_ENABLED): BooleanSelector(),
             }
@@ -858,6 +871,59 @@ class SungrowEmsOptionsFlow(_PVOutputSteps, OptionsFlowWithReload):
         )
 
     async def _async_after_control(self) -> ConfigFlowResult:
+        if self._free_energy_enabled:
+            return await self.async_step_free_energy()
+        self._free_energy = {
+            **free_energy_options(self.config_entry.options),
+            CONF_FREE_ENERGY_ENABLED: False,
+        }
+        return await self._async_after_free_energy()
+
+    async def async_step_free_energy(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Free-energy window start, end and optional daily import cap."""
+        errors: dict[str, str] = {}
+        if user_input is not None:
+            start = str(
+                user_input.get(CONF_FREE_ENERGY_START, DEFAULT_FREE_ENERGY_START)
+            )
+            end = str(user_input.get(CONF_FREE_ENERGY_END, DEFAULT_FREE_ENERGY_END))
+            cap = float(user_input.get(CONF_FREE_ENERGY_CAP, DEFAULT_FREE_ENERGY_CAP))
+            if start == end:
+                errors["base"] = "free_energy_same_time"
+            else:
+                self._free_energy = {
+                    CONF_FREE_ENERGY_ENABLED: True,
+                    CONF_FREE_ENERGY_START: start,
+                    CONF_FREE_ENERGY_END: end,
+                    CONF_FREE_ENERGY_CAP: cap,
+                }
+                return await self._async_after_free_energy()
+
+        current = {
+            CONF_FREE_ENERGY_START: DEFAULT_FREE_ENERGY_START,
+            CONF_FREE_ENERGY_END: DEFAULT_FREE_ENERGY_END,
+            CONF_FREE_ENERGY_CAP: DEFAULT_FREE_ENERGY_CAP,
+            **free_energy_options(self.config_entry.options),
+            **(user_input or {}),
+        }
+        schema = vol.Schema(
+            {
+                vol.Required(CONF_FREE_ENERGY_START): TimeSelector(),
+                vol.Required(CONF_FREE_ENERGY_END): TimeSelector(),
+                vol.Required(CONF_FREE_ENERGY_CAP): _number(
+                    0, MAX_FREE_ENERGY_CAP, 0.5, "kWh"
+                ),
+            }
+        )
+        return self.async_show_form(
+            step_id="free_energy",
+            data_schema=self.add_suggested_values_to_schema(schema, current),
+            errors=errors,
+        )
+
+    async def _async_after_free_energy(self) -> ConfigFlowResult:
         if self._pv_enabled:
             self._pv_init(self.config_entry.options)
             return await self.async_step_pvoutput_account()
@@ -868,13 +934,19 @@ class SungrowEmsOptionsFlow(_PVOutputSteps, OptionsFlowWithReload):
                 **self._general,
                 **pvoutput_options(self.config_entry.options),
                 **self._control,
+                **self._free_energy,
                 CONF_PVOUTPUT_ENABLED: False,
             }
         )
 
     async def _async_pvoutput_finish(self) -> ConfigFlowResult:
         return self.async_create_entry(
-            data={**self._general, **self._control, **self._pv}
+            data={
+                **self._general,
+                **self._control,
+                **self._free_energy,
+                **self._pv,
+            }
         )
 
 
@@ -889,6 +961,19 @@ CONTROL_OPTION_KEYS: tuple[str, ...] = (
 def control_options(options: Mapping[str, Any]) -> dict[str, Any]:
     """The control settings stored in an options mapping."""
     return {k: options[k] for k in CONTROL_OPTION_KEYS if k in options}
+
+
+FREE_ENERGY_OPTION_KEYS: tuple[str, ...] = (
+    CONF_FREE_ENERGY_ENABLED,
+    CONF_FREE_ENERGY_START,
+    CONF_FREE_ENERGY_END,
+    CONF_FREE_ENERGY_CAP,
+)
+
+
+def free_energy_options(options: Mapping[str, Any]) -> dict[str, Any]:
+    """The free-energy window settings stored in an options mapping."""
+    return {k: options[k] for k in FREE_ENERGY_OPTION_KEYS if k in options}
 
 
 _OPTION_DEFAULTS: dict[str, Any] = {

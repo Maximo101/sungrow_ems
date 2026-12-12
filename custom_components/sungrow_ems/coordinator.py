@@ -65,6 +65,7 @@ from .registers import (
 if TYPE_CHECKING:
     from .controller import SungrowController
     from .derived import DerivedEngine
+    from .free_energy import FreeEnergyTracker
     from .pvoutput import PVOutputUploader
 
 _LOGGER = logging.getLogger(__name__)
@@ -347,17 +348,17 @@ class SungrowEmsCoordinator(DataUpdateCoordinator[SungrowEmsData]):
 
         if (
             self.device is Device.IHM
-            and decoded.raw.get(
+            and "ihm_active_power_limit_ratio" in decoded.invalid
+        ):
+            ihm_8051 = decoded.raw.get(
                 "ihm_active_power_limitation",
                 self._raw.get("ihm_active_power_limitation"),
             )
-            == 0x55
-            and "ihm_active_power_limit_ratio" in decoded.invalid
-        ):
-            # 8052 carries no valid reading while 8051 is Disabled (0x55);
-            # ignore it instead of building an invalid_streak.
-            decoded.invalid.discard("ihm_active_power_limit_ratio")
-            self._drop_key("ihm_active_power_limit_ratio")
+            if ihm_8051 is not None and ihm_8051 != 0xAA:
+                # 8052 carries no valid reading while 8051 is off (0x55 or 0
+                # on iHM P023); ignore it instead of building an invalid_streak.
+                decoded.invalid.discard("ihm_active_power_limit_ratio")
+                self._drop_key("ihm_active_power_limit_ratio")
 
         if any(self._values.get(k) != v for k, v in decoded.values.items()):
             # Shows how often the device itself refreshes what it serves
@@ -519,6 +520,8 @@ class SungrowEmsRuntimeData:
     ihm: SungrowEmsCoordinator | None
     hubs: list[SungrowModbusHub] = field(default_factory=list)
     derived: DerivedEngine | None = None
+    #: Optional free-energy window tracker (None unless enabled in options).
+    free_energy: FreeEnergyTracker | None = None
     #: Optional PVOutput.org uploader (None unless enabled in the options).
     pvoutput: PVOutputUploader | None = None
     #: Write controller (None unless "Enable control" is on in the options).

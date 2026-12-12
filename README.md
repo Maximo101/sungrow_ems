@@ -14,6 +14,13 @@ A **100 % local** Home Assistant integration for Sungrow hybrid inverters and th
 > [!WARNING]
 > **Beta / pre-release.** Tested on one system so far (see [Tested hardware](#tested-hardware)). Please report what works and what doesn't on yours.
 
+## What's new in 0.2.2
+
+- **Free-energy / capped off-peak window tracker (optional, off by default):** enable it under **Settings → Devices & services → Sungrow EMS → Configure** to track grid import strictly inside a daily local-time window (daytime or overnight) up to an optional daily kWh cap. Exposes *Free energy active* (`binary_sensor`), *Free energy used* (`kWh`), and *Free energy remaining* (`kWh`) — purely local, read-only, and restart-safe. To change the start time, end time or cap later, just open **Configure** again.
+- **iHM `8052` log-noise fix on firmware `P023`:** `8052` invalid readings are now ignored whenever `8051` is off (`0` or `0x55`, i.e. not `0xAA`).
+
+Full detail per version (including everything added in 0.2.1 and 0.2.0) is in the [CHANGELOG](CHANGELOG.md).
+
 ## What's new in 0.2.1
 
 0.2.1 is a reliability, efficiency and compatibility release on top of 0.2.0, plus new read-only sensors for firmware versions and the inverter's forced-charging schedule. Full detail per version is in the [CHANGELOG](CHANGELOG.md).
@@ -80,7 +87,7 @@ Every write goes through one guarded path: an allowlist of registers, the model'
 
 ## Key metrics
 
-A selection of the entities (some are disabled by default). With an iHomeManager there are 211 (152 without one), plus 2 with PVOutput and 2 to 5 with control on. The full list is in [docs/ENTITIES_MAP.md](docs/ENTITIES_MAP.md). Home Assistant shows each entity with its device name in front, e.g. *SH10RS Daily PV generation* or *iHM Battery SoC*. Entity IDs keep the `sungrow_ems_inverter_` / `sungrow_ems_ihomemanager_` prefixes whatever the devices are called.
+A selection of the entities (some are disabled by default). With an iHomeManager there are 211 (152 without one), plus 2 with PVOutput, 3 with Free-energy window, and 2 to 5 with control on. The full list is in [docs/ENTITIES_MAP.md](docs/ENTITIES_MAP.md). Home Assistant shows each entity with its device name in front, e.g. *SH10RS Daily PV generation* or *iHM Battery SoC*. Entity IDs keep the `sungrow_ems_inverter_` / `sungrow_ems_ihomemanager_` prefixes whatever the devices are called.
 
 | Metric | Entity | Unit | Source |
 |---|---|---|---|
@@ -146,7 +153,7 @@ A selection of the entities (some are disabled by default). With an iHomeManager
 | Gateway | iHomeManager, firmware SV930.001.00.P014 | Modbus TCP 503, unit ID 247 |
 | EV charger | Sungrow AC22E-01 | via iHomeManager |
 
-Tested live on Home Assistant 2026.12.1 (maintainer's reference system). The test suite (193 tests) runs against a simulated inverter and iHomeManager, and against a Modbus TCP mock server seeded from a real register snapshot.
+Tested live on Home Assistant 2026.12.1 (maintainer's reference system). The test suite (198 tests) runs against a simulated inverter and iHomeManager, and against a Modbus TCP mock server seeded from a real register snapshot.
 
 Other SH-series hybrids that implement the *Communication Protocol of Residential and Small Industrial Hybrid Inverter* (V1.1.x) should work, since the register map follows the protocol, but they haven't been tested. Three-phase models (SHxxRT, SHxxT) are untested; the model profile enables their phase B/C sensors and skips registers they don't have. The SH10RS was tested for 0.2.0; an SH20T (three-phase) is being commissioned. **Reports from other models are very welcome.**
 

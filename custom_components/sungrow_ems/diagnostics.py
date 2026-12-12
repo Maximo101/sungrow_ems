@@ -56,6 +56,9 @@ async def async_get_config_entry_diagnostics(
         },
         "coordinators": coordinators,
         "derived": dict(runtime.derived.values) if runtime.derived else {},
+        "free_energy": runtime.free_energy.diagnostics()
+        if runtime.free_energy
+        else None,
         "pvoutput": runtime.pvoutput.diagnostics() if runtime.pvoutput else None,
         "control": runtime.controller.diagnostics() if runtime.controller else None,
     }

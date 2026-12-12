@@ -1,6 +1,6 @@
-# Sungrow EMS — entity and register map (v0.2.1)
+# Sungrow EMS — entity and register map (v0.2.2)
 
-Every entity the integration creates, with the register (or formula) behind it. Updated for **v0.2.1** (added extended firmware strings 13250/13265/13280 and forced-charging schedule readback 33208–33219 + formatted window sensors).
+Every entity the integration creates, with the register (or formula) behind it. Updated for **v0.2.2** (added optional Free-energy window tracker: *Free energy active*, *Free energy used*, *Free energy remaining*).
 
 Supersedes the v0.1.10 map. What changed in 0.2.0:
 - **Daily consumption** is now the AC energy balance `PV + import − export − 13040 + 13026` (no efficiency factor). The v0.1.10 formula subtracted only PV charging (13012) and multiplied discharge by 0.85.
@@ -20,6 +20,8 @@ Supersedes the v0.1.10 map. What changed in 0.2.0:
 
 211 = 178 register sensors (101 + 31 inverter, 34 + 12 iHM) + 2 *Last successful poll* + 26 derived sensors + 3 binary sensors + 2 *Connection*.
 152 = 132 inverter register sensors + 1 poll + 16 derived (the 10 iHM-only ones are skipped) + 2 binary (no EV charger fault) + 1 connection.
+
+With **Enable free-energy window tracker** on, add 3 read-only entities on the iHM device (inverter device without an iHM): *Free energy active* (`binary_sensor`), *Free energy used* (`sensor`, kWh daily total), and *Free energy remaining* (`sensor`, kWh). Turning it off removes them from the registry again.
 
 With **Enable control** on, add: *Backup reserve* (number) and *Force charge state* (sensor); with an iHM also *Energy management mode* and *EV charger mode* (selects); with an AC22 unit set also *EV charge current* (number). That is +4 on the reference site (+5 with an AC22 unit). Turning control off removes them from the registry again.
 
