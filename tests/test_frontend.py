@@ -1,0 +1,76 @@
+"""Tests for built-in Lovelace card frontend registration and bundle integrity."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+import re
+from unittest.mock import AsyncMock, MagicMock, patch
+
+from homeassistant.core import HomeAssistant
+
+from custom_components.sungrow_ems import frontend
+from custom_components.sungrow_ems.const import DOMAIN
+
+
+async def test_frontend_skips_when_http_unavailable(hass: HomeAssistant) -> None:
+    """Headless test instances without hass.http skip registration cleanly."""
+    hass.http = None  # type: ignore[assignment]
+    registered = await frontend.async_register_frontend(hass)
+    assert registered is False
+
+
+async def test_frontend_registers_static_path_and_extra_js_once(
+    hass: HomeAssistant,
+) -> None:
+    """Static path and versioned extra JS URL are registered once per HA run."""
+    mock_http = MagicMock()
+    mock_http.async_register_static_paths = AsyncMock()
+    hass.http = mock_http  # type: ignore[assignment]
+
+    manifest_version = json.loads(
+        (Path(frontend.__file__).parent / "manifest.json").read_text(encoding="utf-8")
+    )["version"]
+
+    with patch.object(frontend, "add_extra_js_url") as mock_add_js:
+        first = await frontend.async_register_frontend(hass)
+        second = await frontend.async_register_frontend(hass)
+
+    assert first is True
+    assert second is False
+
+    mock_http.async_register_static_paths.assert_awaited_once()
+    paths = mock_http.async_register_static_paths.await_args.args[0]
+    assert len(paths) == 1
+    assert paths[0].url_path == f"/{DOMAIN}/{frontend.CARDS_FILENAME}"
+    assert Path(paths[0].path) == frontend.CARDS_FILE
+    assert paths[0].cache_headers is True
+
+    mock_add_js.assert_called_once_with(
+        hass, f"/{DOMAIN}/{frontend.CARDS_FILENAME}?v={manifest_version}"
+    )
+
+
+def test_cards_bundle_defines_all_cards_and_valid_entity_ids() -> None:
+    """The JS bundle exists, registers all four cards, and references real entities."""
+    assert frontend.CARDS_FILE.is_file()
+    source = frontend.CARDS_FILE.read_text(encoding="utf-8")
+
+    expected_cards = (
+        "sungrow-ems-solar-distribution-card",
+        "sungrow-ems-self-sufficiency-card",
+        "sungrow-ems-daily-overview-card",
+        "sungrow-ems-energy-analysis-card",
+    )
+    for card_type in expected_cards:
+        assert f'type: "{card_type}"' in source
+
+    # Cross-check every quoted sungrow_ems sensor ID in DEFAULT_ENTITIES against
+    # docs/ENTITIES_MAP.md so typos are caught automatically.
+    entities_map = (
+        Path(__file__).parent.parent / "docs" / "ENTITIES_MAP.md"
+    ).read_text(encoding="utf-8")
+    referenced = set(re.findall(r"sensor\.sungrow_ems_[a-z0-9_]+", source))
+    assert referenced, "Expected default sungrow_ems entity IDs in JS bundle"
+    missing = sorted(eid for eid in referenced if eid not in entities_map)
+    assert not missing, f"Unknown entity IDs in {frontend.CARDS_FILENAME}: {missing}"

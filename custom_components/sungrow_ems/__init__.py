@@ -106,6 +106,7 @@ from .coordinator import (
 from .derived import DerivedEngine
 from .force_charge import Method
 from .free_energy import FreeEnergySettings, FreeEnergyTracker
+from .frontend import async_register_frontend
 from .modbus import SungrowModbusHub
 from .profiles import THREE_PHASE_KEYS
 from .pvoutput import PVOutputSettings, PVOutputUploader
@@ -301,6 +302,7 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
         _async_force_cancel,
         schema=_FORCE_CANCEL_SCHEMA,
     )
+    await async_register_frontend(hass)
     return True
 
 

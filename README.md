@@ -127,6 +127,33 @@ A selection of the entities (some are disabled by default). With an iHomeManager
 | Battery: energy going in | `sensor.sungrow_ems_inverter_total_battery_charge_cumulative` |
 | Battery: energy coming out | `sensor.sungrow_ems_inverter_total_battery_discharge` |
 
+### Built-in dashboard cards
+
+Sungrow EMS bundles four self-contained Lovelace cards with no external dependencies (no ApexCharts or separate HACS frontend install required). They register automatically on startup with a visual editor and entity auto-detection:
+
+| Card | Type | Purpose |
+|---|---|---|
+| **Sungrow EMS: Solar Distribution** | `custom:sungrow-ems-solar-distribution-card` | Donut chart of today's PV split (Home, Battery, Export) |
+| **Sungrow EMS: Self Sufficiency** | `custom:sungrow-ems-self-sufficiency-card` | Donut chart of today's Self-sufficient vs Purchased share |
+| **Sungrow EMS: Daily Overview** | `custom:sungrow-ems-daily-overview-card` | Two-column daily energy summary grid (PV, Home, Discharge/Charge, Purchase/Feed-in, Battery SoC, plus optional tariffs) |
+| **Sungrow EMS: Energy Analysis** | `custom:sungrow-ems-energy-analysis-card` | Daily 00:00–24:00 power chart for Solar, Home, Grid, Battery and optional EV charger / SoC |
+
+**How to add them:** open your dashboard, click **Edit Dashboard → Add Card**, and search for **`sungrow`**:
+
+<p align="center">
+  <img src="https://raw.githubusercontent.com/Maximo101/sungrow_ems/main/docs/cards.png" alt="Add Sungrow EMS cards in Home Assistant">
+</p>
+
+**Examples:**
+
+<p align="center">
+  <img src="https://raw.githubusercontent.com/Maximo101/sungrow_ems/main/docs/card1.png" alt="Sungrow EMS Daily Overview, Self Sufficiency and Solar Distribution cards">
+</p>
+
+<p align="center">
+  <img src="https://raw.githubusercontent.com/Maximo101/sungrow_ems/main/docs/card2.png" alt="Sungrow EMS Energy Analysis card">
+</p>
+
 ## Features
 
 - **Fully local Modbus TCP.** Reads the inverter (via WiNet-S / LAN) and the iHomeManager directly. Nothing leaves your network unless you turn on the optional PVOutput upload.
@@ -153,7 +180,7 @@ A selection of the entities (some are disabled by default). With an iHomeManager
 | Gateway | iHomeManager, firmware SV930.001.00.P014 | Modbus TCP 503, unit ID 247 |
 | EV charger | Sungrow AC22E-01 | via iHomeManager |
 
-Tested live on Home Assistant 2026.12.1 (maintainer's reference system). The test suite (198 tests) runs against a simulated inverter and iHomeManager, and against a Modbus TCP mock server seeded from a real register snapshot.
+Tested live on Home Assistant 2026.12.1 (maintainer's reference system). The test suite (201 tests) runs against a simulated inverter and iHomeManager, and against a Modbus TCP mock server seeded from a real register snapshot.
 
 Other SH-series hybrids that implement the *Communication Protocol of Residential and Small Industrial Hybrid Inverter* (V1.1.x) should work, since the register map follows the protocol, but they haven't been tested. Three-phase models (SHxxRT, SHxxT) are untested; the model profile enables their phase B/C sensors and skips registers they don't have. The SH10RS was tested for 0.2.0; an SH20T (three-phase) is being commissioned. **Reports from other models are very welcome.**
 

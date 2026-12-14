@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+### Added
+- **Built-in Lovelace dashboard cards (zero external dependencies).** Four self-contained cards are now served and registered automatically with Home Assistant's frontend (no HACS frontend repository or manual resource needed) and appear directly in the **Add Card** picker with a visual editor and entity auto-detection, styled with Sungrow's iSolarCloud colour palette and full light/dark theme support:
+  - **Sungrow EMS: Solar Distribution** (`custom:sungrow-ems-solar-distribution-card`) — donut chart showing today's PV split across Home, Battery and Export.
+  - **Sungrow EMS: Self Sufficiency** (`custom:sungrow-ems-self-sufficiency-card`) — donut chart showing today's Self-sufficient vs Purchased percentage.
+  - **Sungrow EMS: Daily Overview** (`custom:sungrow-ems-daily-overview-card`) — two-column daily energy grid with coloured accent bars and paired Discharge/Charge and Purchase/Feed-in connectors (plus optional tariff slots).
+  - **Sungrow EMS: Energy Analysis** (`custom:sungrow-ems-energy-analysis-card`) — 00:00–24:00 SVG power chart for Solar, Home, Grid, Battery and optional EV charger / Battery SoC overlay, with interactive legend toggles and hover/touch tooltips.
+
 ## 0.2.2
 
 ### Added

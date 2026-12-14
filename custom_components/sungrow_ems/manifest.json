@@ -1,6 +1,10 @@
 {
   "domain": "sungrow_ems",
   "name": "Sungrow EMS",
+  "after_dependencies": [
+    "frontend",
+    "http"
+  ],
   "codeowners": [
     "@Maximo101"
   ],

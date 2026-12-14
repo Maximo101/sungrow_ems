@@ -7,7 +7,7 @@ from pathlib import Path
 COMPONENT = Path(__file__).parent.parent / "custom_components" / "sungrow_ems"
 
 _ALLOWED_TOP_FILES = frozenset({"manifest.json", "services.yaml", "strings.json"})
-_ALLOWED_DIRS = frozenset({"brand", "translations"})
+_ALLOWED_DIRS = frozenset({"brand", "frontend", "translations"})
 
 
 def _is_test_module(name: str) -> bool:
@@ -28,6 +28,8 @@ def _is_allowed_file(rel: Path) -> bool:
             return rel.suffix == ".json"
         if folder == "brand":
             return rel.suffix == ".png"
+        if folder == "frontend":
+            return rel.suffix == ".js"
     return False
 
 
