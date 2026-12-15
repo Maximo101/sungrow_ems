@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+## 0.2.5
+
+### Added
+- **HACS & Hassfest CI validation.** Added `.github/workflows/validate.yml` running `hacs/action@main` and `home-assistant/actions/hassfest@master` on push, pull requests and nightly schedules.
+- **Home Assistant Marketplace metadata.** Added `"categories": ["energy"]` to `manifest.json` and ensured `brand/` contains only Hassfest-compliant brand assets (`icon.png`, `dark_icon.png`, `logo.png` at 256×256 and `logo@2x.png` at 512×512; README screenshots moved to `docs/`).
+
 ### Fixed
 - **Fixed `energy` / `measurement` Home Assistant sensor warning.** Switched *Free energy remaining*, *Predicted overnight load* and *Exportable battery surplus* to `SensorDeviceClass.ENERGY_STORAGE` (valid with `measurement` state class), eliminating the Home Assistant startup warning.
 - **Reduced Recorder database churn on Overnight Planner sensors.** Excluded volatile and repeated metadata attributes (such as `hours_to_refill`, `next_refill_time` and forecast/calibration details) from the Recorder on planner sensors while keeping them live for dashboards and cards.

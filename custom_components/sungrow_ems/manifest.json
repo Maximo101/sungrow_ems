@@ -5,6 +5,9 @@
     "frontend",
     "http"
   ],
+  "categories": [
+    "energy"
+  ],
   "codeowners": [
     "@Maximo101"
   ],
@@ -19,5 +22,5 @@
   "requirements": [
     "pymodbus>=3.10.0"
   ],
-  "version": "0.2.4"
+  "version": "0.2.5"
 }

@@ -35,8 +35,10 @@ def test_readme_states_the_scope_and_keeps_its_images() -> None:
     assert "does not write" in README
     assert "## Control (opt-in, advanced)\n" in README
     assert "Phase 2" not in README
-    for image in ("logo.png", "marketplace.png", "ha1.png"):
-        assert f"brand/{image}" in README
-        assert (
-            Path(__file__).parent.parent / "custom_components/sungrow_ems/brand" / image
-        ).is_file()
+    assert "brand/logo.png" in README
+    assert (
+        Path(__file__).parent.parent / "custom_components/sungrow_ems/brand/logo.png"
+    ).is_file()
+    for image in ("marketplace.png", "ha1.png"):
+        assert f"docs/{image}" in README
+        assert (Path(__file__).parent.parent / "docs" / image).is_file()

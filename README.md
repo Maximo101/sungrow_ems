@@ -195,7 +195,7 @@ Sungrow EMS is added as a custom repository.
 4. Restart Home Assistant.
 
 <p align="center">
-  <img src="https://raw.githubusercontent.com/Maximo101/sungrow_ems/main/custom_components/sungrow_ems/brand/marketplace.png" alt="Home Assistant">
+  <img src="https://raw.githubusercontent.com/Maximo101/sungrow_ems/main/docs/marketplace.png" alt="Home Assistant">
 </p>
 
 ### Manual
@@ -224,7 +224,7 @@ Sungrow EMS is added as a custom repository.
 The integration reads the inverter serial number during setup and uses it as the entry's unique ID, so the same inverter can't be added twice. Hosts and ports can be changed later with **Reconfigure**. If you replace the inverter, Reconfigure asks you to confirm the new serial number and keeps all entities and their history.
 
 <p align="center">
-  <img src="https://raw.githubusercontent.com/Maximo101/sungrow_ems/main/custom_components/sungrow_ems/brand/ha1.png" alt="Sungrow EMS">
+  <img src="https://raw.githubusercontent.com/Maximo101/sungrow_ems/main/docs/ha1.png" alt="Sungrow EMS">
 </p>
 
 ### Options
