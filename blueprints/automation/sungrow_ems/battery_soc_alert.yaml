@@ -24,9 +24,9 @@ blueprint:
       selector:
         select:
           options:
-            - label: Below the level
+            - label: At or below the level
               value: below
-            - label: Above the level
+            - label: At or above the level
               value: above
     level:
       name: Level
@@ -98,8 +98,8 @@ triggers:
     value_template: >-
       {% set value = states(soc_entity) | float(none) %}
       {{ value is not none and
-         ((direction == 'below' and value < level) or
-          (direction == 'above' and value > level)) }}
+         ((direction == 'below' and value <= level) or
+          (direction == 'above' and value >= level)) }}
     for: !input hold
 
 conditions:

@@ -17,6 +17,7 @@ blueprint:
         entity:
           filter:
             - domain: binary_sensor
+              device_class: problem
     hold:
       name: Must last for
       default:

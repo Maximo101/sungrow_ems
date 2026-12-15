@@ -8,6 +8,7 @@
 - **Disabled anchor guard for Free-energy tracker.** Disabling *Free energy used* no longer leaves *Free energy remaining* permanently unavailable.
 - **Overnight Planner state flush on unload/shutdown.** Persists the latest hourly profile and solar calibration state when the entry unloads or Home Assistant stops.
 - **Diagnostics redaction.** Redacts `planner_forecast_today` and `planner_forecast_tomorrow` entity IDs in diagnostics downloads.
+- **Blueprints.** `battery_soc_alert.yaml` now uses inclusive `<=` / `>=` comparisons so 100 % ("full") and 0 % alerts can fire; `ev_charger_fault_alert.yaml` narrows the entity picker to `device_class: problem`.
 
 ### Documentation
 - Synced `README.md`, `docs/TESTED_HARDWARE.md`, `docs/ENTITIES_MAP.md`, `docs/ARCHITECTURE.md` and `docs/WRITE_CANDIDATES.md` to v0.2.4 (added the Overnight Planner option to README, updated entity/derived counts, refreshed architecture diagrams/state tables for v0.2.1–v0.2.4, and cleared stale "Next release" / "planned" notes).

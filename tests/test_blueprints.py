@@ -90,3 +90,15 @@ def test_alert_blueprints_catch_unavailable_to_on(
     assert "from" not in by_id[alert_id]
     assert by_id[clear_id]["from"] == "on"
     assert by_id[clear_id]["to"] == "off"
+
+
+def test_battery_soc_blueprint_supports_boundary_levels() -> None:
+    """Inclusive <= / >= ensures 100 % ('full') and 0 % alerts can fire."""
+    path = (
+        Path(__file__).parent.parent
+        / "blueprints/automation/sungrow_ems/battery_soc_alert.yaml"
+    )
+    data: Any = yaml_util.load_yaml_dict(str(path))
+    template = data["triggers"][0]["value_template"]
+    assert "value <= level" in template
+    assert "value >= level" in template
