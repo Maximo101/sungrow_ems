@@ -246,6 +246,7 @@ Saving changed options reloads the integration. Turning optional features off cl
 <p align="center">
   <img src="https://raw.githubusercontent.com/Maximo101/sungrow_ems/main/docs/pvoutput.png" alt="PVOutput.org Example of Live data">
 </p>
+<a href="https://pvoutput.org/">PVOutput</a> is a free online platform for sharing, tracking, and comparing solar photovoltaic (PV) system generation and energy consumption data.
 
 Off by default. Turn on **Enable PVOutput** during setup or in **Configure**, then follow the steps:
 
@@ -266,6 +267,8 @@ Off by default. Turn on **Enable PVOutput** during setup or in **Configure**, th
 - The `sungrow_ems.pvoutput_push_now` action sends one upload straight away, to test the setup.
 - A rate limit pauses uploads until PVOutput allows them again. If a donation lapses, uploads carry on with the standard values only.
 - PVOutput is the only part of the integration that talks to the internet. It only reads values that were already polled and never touches the devices.
+
+https://pvoutput.org/help/index.html
 
 ## Entities
 
