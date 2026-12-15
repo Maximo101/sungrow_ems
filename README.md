@@ -20,8 +20,8 @@ A **100 % local** Home Assistant integration for Sungrow hybrid inverters and th
 
 ## What's new - Latest
 
+- **v0.2.4 — Optional battery & overnight load planner + Overnight Planner card:** learns hourly house load (excluding EV charging), optionally integrates external solar forecast entities (such as Solcast PV Forecast) with local self-calibration, and exposes *Predicted overnight load*, *Required overnight SoC*, *Exportable battery surplus*, *Exportable surplus SoC* and *Estimated sunrise SoC* plus a new built-in *Overnight Planner* card.
 - **v0.2.3 — Optional electricity pricing & cost tracker + 3 new built-in dashboard cards:** track live import prices, feed-in tariffs, daily/yesterday net costs (including daily supply charge) and cumulative cost/credit totals using Home Assistant's currency, plus new *Live Power Flow*, *Energy Bar Chart* and *Electricity Cost* Lovelace cards.
-- **v0.2.2 — Free-energy window tracker & built-in dashboard cards:** track grid import inside a daily free-energy or capped off-peak window, and add zero-dependency Sungrow EMS cards straight from the Home Assistant card picker.
 
 Full release history is in the [CHANGELOG](CHANGELOG.md).
 
@@ -60,7 +60,7 @@ Every write goes through one guarded path: an allowlist of registers, the model'
 
 ## Key metrics
 
-A selection of the entities (some are disabled by default). With an iHomeManager there are 211 (152 without one), plus 2 with PVOutput, 3 with Free-energy window, 8 with Electricity pricing, and 2 to 5 with control on. The full list is in [docs/ENTITIES_MAP.md](docs/ENTITIES_MAP.md). Home Assistant shows each entity with its device name in front, e.g. *SH10RS Daily PV generation* or *iHM Battery SoC*. Entity IDs keep the `sungrow_ems_inverter_` / `sungrow_ems_ihomemanager_` prefixes whatever the devices are called.
+A selection of the entities (some are disabled by default). With an iHomeManager there are 211 (152 without one), plus 2 with PVOutput, 3 with Free-energy window, 8 with Electricity pricing, 5 with Overnight load planner, and 2 to 5 with control on. The full list is in [docs/ENTITIES_MAP.md](docs/ENTITIES_MAP.md). Home Assistant shows each entity with its device name in front, e.g. *SH10RS Daily PV generation* or *iHM Battery SoC*. Entity IDs keep the `sungrow_ems_inverter_` / `sungrow_ems_ihomemanager_` prefixes whatever the devices are called.
 
 | Metric | Entity | Unit | Source |
 |---|---|---|---|
@@ -108,7 +108,7 @@ Sungrow EMS also includes built-in dashboard cards — including an **Electricit
 
 ### Built-in dashboard cards
 
-Sungrow EMS bundles seven self-contained Lovelace cards with no external dependencies (no ApexCharts or separate HACS frontend install required). They register automatically on startup with a visual editor and entity auto-detection:
+Sungrow EMS bundles eight self-contained Lovelace cards with no external dependencies (no ApexCharts or separate HACS frontend install required). They register automatically on startup with a visual editor and entity auto-detection:
 
 | Card | Type | Purpose |
 |---|---|---|
@@ -119,6 +119,7 @@ Sungrow EMS bundles seven self-contained Lovelace cards with no external depende
 | **Sungrow EMS: Energy Analysis** | `custom:sungrow-ems-energy-analysis-card` | Daily 00:00–24:00 power chart for Solar, Home, Grid, Battery and optional EV charger / SoC |
 | **Sungrow EMS: Energy Bar Chart** | `custom:sungrow-ems-energy-bar-card` | Day / Week / Month stacked energy bars using HA recorder statistics with optional kWh and net cost pills |
 | **Sungrow EMS: Electricity Cost** | `custom:sungrow-ems-cost-card` | Compact summary of live import price, feed-in tariff, net cost today (with supply charge) and yesterday's net cost |
+| **Sungrow EMS: Overnight Planner** | `custom:sungrow-ems-planner-card` | Compact summary of predicted overnight load, required SoC, exportable battery surplus, and estimated sunrise SoC |
 
 **How to add them:** open your dashboard, click **Edit Dashboard → Add Card**, and search for **`sungrow`**:
 
@@ -140,7 +141,8 @@ Sungrow EMS bundles seven self-contained Lovelace cards with no external depende
 
 - **100 % local Modbus TCP.** Talks directly to your Sungrow inverter (WiNet-S / LAN) and optional iHomeManager with fast 10 s polling, independent per-device coordinators, sentinel filtering and resilient reconnects.
 - **Ready-made energy & battery tracking (no YAML).** Spike-filtered grid meters for the Energy dashboard, daily consumption, self-sufficiency, PV split percentages, battery status, usable energy, and time-to-full / time-to-empty estimates.
-- **Built-in dashboard cards.** Seven zero-dependency Lovelace cards (Live Power Flow, Daily Overview, Solar Distribution, Self Sufficiency, Energy Analysis, Energy Bar Chart, and Electricity Cost) with visual editors and auto-detection.
+- **Built-in dashboard cards.** Eight zero-dependency Lovelace cards (Live Power Flow, Daily Overview, Solar Distribution, Self Sufficiency, Energy Analysis, Energy Bar Chart, Electricity Cost, and Overnight Planner) with visual editors and auto-detection.
+- **Optional battery & overnight load planner.** Learns hourly household consumption (excluding EV charging), optionally reads external solar forecast entities (e.g. Solcast PV Forecast) with local self-calibration, and calculates required overnight SoC, exportable battery surplus, and estimated sunrise SoC.
 - **Optional electricity pricing & FiT.** Local time-of-use import tariffs, feed-in tariffs, capped free/peak windows, daily supply charge, net cost today/yesterday, and cumulative cost/credit statistics in Home Assistant's currency.
 - **Optional free-energy window tracker.** Track grid import inside a daily free-energy or capped off-peak window with *Free energy active*, *Used* and *Remaining* entities.
 - **Opt-in control (advanced).** Off by default. Guarded writes for Backup reserve, iHM energy management mode, EV charger mode, AC22 charge current, and forced charge to a target SoC with automatic restore.
@@ -240,6 +242,10 @@ The integration reads the inverter serial number during setup and uses it as the
 Saving changed options reloads the integration. Turning optional features off cleans up their entities while keeping your saved settings for next time.
 
 ## PVOutput.org upload (optional)
+
+<p align="center">
+  <img src="https://raw.githubusercontent.com/Maximo101/sungrow_ems/main/docs/pvoutput.png" alt="PVOutput.org Example of Live data">
+</p>
 
 Off by default. Turn on **Enable PVOutput** during setup or in **Configure**, then follow the steps:
 
