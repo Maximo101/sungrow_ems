@@ -58,6 +58,16 @@ from .const import (
     CONF_INVERTER_HOST,
     CONF_INVERTER_PORT,
     CONF_INVERTER_SCAN_INTERVAL,
+    CONF_PLANNER_CALIBRATION_ENABLED,
+    CONF_PLANNER_ENABLED,
+    CONF_PLANNER_FALLBACK_LOAD_KW,
+    CONF_PLANNER_FORECAST_TODAY,
+    CONF_PLANNER_FORECAST_TOMORROW,
+    CONF_PLANNER_LEARNING_DAYS,
+    CONF_PLANNER_LOW_SOLAR_KWH,
+    CONF_PLANNER_SAFETY_BUFFER_SOC,
+    CONF_PLANNER_SOLAR_START,
+    CONF_PLANNER_WEEKEND_SPLIT,
     CONF_PRICING_DAILY_SUPPLY,
     CONF_PRICING_ENABLED,
     CONF_PRICING_FIT_DEFAULT,
@@ -106,6 +116,13 @@ from .const import (
     DEFAULT_INVERTER_DEVICE_ID,
     DEFAULT_INVERTER_PORT,
     DEFAULT_INVERTER_SCAN_INTERVAL,
+    DEFAULT_PLANNER_CALIBRATION_ENABLED,
+    DEFAULT_PLANNER_FALLBACK_LOAD_KW,
+    DEFAULT_PLANNER_LEARNING_DAYS,
+    DEFAULT_PLANNER_LOW_SOLAR_KWH,
+    DEFAULT_PLANNER_SAFETY_BUFFER_SOC,
+    DEFAULT_PLANNER_SOLAR_START,
+    DEFAULT_PLANNER_WEEKEND_SPLIT,
     DEFAULT_PRICING_DAILY_SUPPLY,
     DEFAULT_PRICING_FIT_DEFAULT,
     DEFAULT_PRICING_FIT_PEAK_CAP,
@@ -140,6 +157,10 @@ from .const import (
     MAX_FORCE_CHARGE_TIMEOUT,
     MAX_FREE_ENERGY_CAP,
     MAX_IHM_REQUEST_INTERVAL,
+    MAX_PLANNER_FALLBACK_LOAD_KW,
+    MAX_PLANNER_LEARNING_DAYS,
+    MAX_PLANNER_LOW_SOLAR_KWH,
+    MAX_PLANNER_SAFETY_BUFFER_SOC,
     MAX_PRICING_CAP,
     MAX_PRICING_DAILY_SUPPLY,
     MAX_PRICING_RATE,
@@ -150,6 +171,9 @@ from .const import (
     MIN_FAILURE_THRESHOLD,
     MIN_FORCE_CHARGE_TIMEOUT,
     MIN_IHM_REQUEST_INTERVAL,
+    MIN_PLANNER_FALLBACK_LOAD_KW,
+    MIN_PLANNER_LEARNING_DAYS,
+    MIN_PLANNER_SAFETY_BUFFER_SOC,
     MIN_SCAN_INTERVAL,
     MIN_SPIKE_REBASELINE_COUNT,
     MIN_TIMEOUT,
@@ -815,6 +839,8 @@ class SungrowEmsOptionsFlow(_PVOutputSteps, OptionsFlowWithReload):
         self._free_energy: dict[str, Any] = {}
         self._pricing_enabled = False
         self._pricing: dict[str, Any] = {}
+        self._planner_enabled = False
+        self._planner: dict[str, Any] = {}
         self._pv_enabled = False
         self._pv = {}
         self._pv_system_name = None
@@ -826,6 +852,7 @@ class SungrowEmsOptionsFlow(_PVOutputSteps, OptionsFlowWithReload):
             self._general = _normalise_options(user_input)
             self._free_energy_enabled = bool(user_input.get(CONF_FREE_ENERGY_ENABLED))
             self._pricing_enabled = bool(user_input.get(CONF_PRICING_ENABLED))
+            self._planner_enabled = bool(user_input.get(CONF_PLANNER_ENABLED))
             self._pv_enabled = bool(user_input.get(CONF_PVOUTPUT_ENABLED))
             if user_input.get(CONF_CONTROL_ENABLED):
                 return await self.async_step_control()
@@ -841,6 +868,7 @@ class SungrowEmsOptionsFlow(_PVOutputSteps, OptionsFlowWithReload):
             **_OPTION_DEFAULTS,
             CONF_FREE_ENERGY_ENABLED: False,
             CONF_PRICING_ENABLED: False,
+            CONF_PLANNER_ENABLED: False,
             CONF_PVOUTPUT_ENABLED: False,
             CONF_CONTROL_ENABLED: False,
             **self.config_entry.options,
@@ -871,6 +899,7 @@ class SungrowEmsOptionsFlow(_PVOutputSteps, OptionsFlowWithReload):
                 ),
                 vol.Required(CONF_FREE_ENERGY_ENABLED): BooleanSelector(),
                 vol.Required(CONF_PRICING_ENABLED, default=False): BooleanSelector(),
+                vol.Required(CONF_PLANNER_ENABLED, default=False): BooleanSelector(),
                 vol.Required(CONF_CONTROL_ENABLED): BooleanSelector(),
                 vol.Required(CONF_PVOUTPUT_ENABLED): BooleanSelector(),
             }
@@ -1145,6 +1174,123 @@ class SungrowEmsOptionsFlow(_PVOutputSteps, OptionsFlowWithReload):
         )
 
     async def _async_after_pricing(self) -> ConfigFlowResult:
+        if self._planner_enabled:
+            return await self.async_step_planner()
+        self._planner = {
+            **planner_options(self.config_entry.options),
+            CONF_PLANNER_ENABLED: False,
+        }
+        return await self._async_after_planner()
+
+    async def async_step_planner(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Battery & overnight load planner settings (purely local, read-only)."""
+        if user_input is not None:
+            planner_data: dict[str, Any] = {
+                CONF_PLANNER_ENABLED: True,
+                CONF_PLANNER_SOLAR_START: str(
+                    user_input.get(
+                        CONF_PLANNER_SOLAR_START, DEFAULT_PLANNER_SOLAR_START
+                    )
+                ),
+                CONF_PLANNER_SAFETY_BUFFER_SOC: float(
+                    user_input.get(
+                        CONF_PLANNER_SAFETY_BUFFER_SOC,
+                        DEFAULT_PLANNER_SAFETY_BUFFER_SOC,
+                    )
+                ),
+                CONF_PLANNER_FALLBACK_LOAD_KW: float(
+                    user_input.get(
+                        CONF_PLANNER_FALLBACK_LOAD_KW,
+                        DEFAULT_PLANNER_FALLBACK_LOAD_KW,
+                    )
+                ),
+                CONF_PLANNER_LEARNING_DAYS: int(
+                    user_input.get(
+                        CONF_PLANNER_LEARNING_DAYS, DEFAULT_PLANNER_LEARNING_DAYS
+                    )
+                ),
+                CONF_PLANNER_WEEKEND_SPLIT: bool(
+                    user_input.get(
+                        CONF_PLANNER_WEEKEND_SPLIT, DEFAULT_PLANNER_WEEKEND_SPLIT
+                    )
+                ),
+                CONF_PLANNER_LOW_SOLAR_KWH: float(
+                    user_input.get(
+                        CONF_PLANNER_LOW_SOLAR_KWH, DEFAULT_PLANNER_LOW_SOLAR_KWH
+                    )
+                ),
+                CONF_PLANNER_CALIBRATION_ENABLED: bool(
+                    user_input.get(
+                        CONF_PLANNER_CALIBRATION_ENABLED,
+                        DEFAULT_PLANNER_CALIBRATION_ENABLED,
+                    )
+                ),
+            }
+            for key in (CONF_PLANNER_FORECAST_TODAY, CONF_PLANNER_FORECAST_TOMORROW):
+                raw = user_input.get(key)
+                if raw is not None and str(raw).strip():
+                    planner_data[key] = str(raw).strip()
+            self._planner = planner_data
+            return await self._async_after_planner()
+
+        stored = {
+            k: v
+            for k, v in planner_options(self.config_entry.options).items()
+            if k not in (CONF_PLANNER_FORECAST_TODAY, CONF_PLANNER_FORECAST_TOMORROW)
+            or (isinstance(v, str) and v.strip())
+        }
+        current = {
+            CONF_PLANNER_SOLAR_START: DEFAULT_PLANNER_SOLAR_START,
+            CONF_PLANNER_SAFETY_BUFFER_SOC: DEFAULT_PLANNER_SAFETY_BUFFER_SOC,
+            CONF_PLANNER_FALLBACK_LOAD_KW: DEFAULT_PLANNER_FALLBACK_LOAD_KW,
+            CONF_PLANNER_LEARNING_DAYS: DEFAULT_PLANNER_LEARNING_DAYS,
+            CONF_PLANNER_WEEKEND_SPLIT: DEFAULT_PLANNER_WEEKEND_SPLIT,
+            CONF_PLANNER_LOW_SOLAR_KWH: DEFAULT_PLANNER_LOW_SOLAR_KWH,
+            CONF_PLANNER_CALIBRATION_ENABLED: DEFAULT_PLANNER_CALIBRATION_ENABLED,
+            **stored,
+        }
+        schema = vol.Schema(
+            {
+                vol.Required(CONF_PLANNER_SOLAR_START): TimeSelector(),
+                vol.Required(CONF_PLANNER_SAFETY_BUFFER_SOC): _number(
+                    MIN_PLANNER_SAFETY_BUFFER_SOC,
+                    MAX_PLANNER_SAFETY_BUFFER_SOC,
+                    1,
+                    "%",
+                ),
+                vol.Required(CONF_PLANNER_FALLBACK_LOAD_KW): _number(
+                    MIN_PLANNER_FALLBACK_LOAD_KW,
+                    MAX_PLANNER_FALLBACK_LOAD_KW,
+                    0.05,
+                    "kW",
+                ),
+                vol.Required(CONF_PLANNER_LEARNING_DAYS): _number(
+                    MIN_PLANNER_LEARNING_DAYS,
+                    MAX_PLANNER_LEARNING_DAYS,
+                    1,
+                    "days",
+                ),
+                vol.Required(CONF_PLANNER_WEEKEND_SPLIT): BooleanSelector(),
+                vol.Optional(CONF_PLANNER_FORECAST_TODAY): EntitySelector(
+                    EntitySelectorConfig(domain="sensor")
+                ),
+                vol.Optional(CONF_PLANNER_FORECAST_TOMORROW): EntitySelector(
+                    EntitySelectorConfig(domain="sensor")
+                ),
+                vol.Required(CONF_PLANNER_LOW_SOLAR_KWH): _number(
+                    0, MAX_PLANNER_LOW_SOLAR_KWH, 0.5, "kWh"
+                ),
+                vol.Required(CONF_PLANNER_CALIBRATION_ENABLED): BooleanSelector(),
+            }
+        )
+        return self.async_show_form(
+            step_id="planner",
+            data_schema=self.add_suggested_values_to_schema(schema, current),
+        )
+
+    async def _async_after_planner(self) -> ConfigFlowResult:
         if self._pv_enabled:
             self._pv_init(self.config_entry.options)
             return await self.async_step_pvoutput_account()
@@ -1157,6 +1303,7 @@ class SungrowEmsOptionsFlow(_PVOutputSteps, OptionsFlowWithReload):
                 **self._control,
                 **self._free_energy,
                 **self._pricing,
+                **self._planner,
                 CONF_PVOUTPUT_ENABLED: False,
             }
         )
@@ -1168,6 +1315,7 @@ class SungrowEmsOptionsFlow(_PVOutputSteps, OptionsFlowWithReload):
                 **self._control,
                 **self._free_energy,
                 **self._pricing,
+                **self._planner,
                 **self._pv,
             }
         )
@@ -1225,6 +1373,25 @@ PRICING_OPTION_KEYS: tuple[str, ...] = (
 def pricing_options(options: Mapping[str, Any]) -> dict[str, Any]:
     """The electricity pricing settings stored in an options mapping."""
     return {k: options[k] for k in PRICING_OPTION_KEYS if k in options}
+
+
+PLANNER_OPTION_KEYS: tuple[str, ...] = (
+    CONF_PLANNER_ENABLED,
+    CONF_PLANNER_SOLAR_START,
+    CONF_PLANNER_SAFETY_BUFFER_SOC,
+    CONF_PLANNER_FALLBACK_LOAD_KW,
+    CONF_PLANNER_LEARNING_DAYS,
+    CONF_PLANNER_WEEKEND_SPLIT,
+    CONF_PLANNER_FORECAST_TODAY,
+    CONF_PLANNER_FORECAST_TOMORROW,
+    CONF_PLANNER_LOW_SOLAR_KWH,
+    CONF_PLANNER_CALIBRATION_ENABLED,
+)
+
+
+def planner_options(options: Mapping[str, Any]) -> dict[str, Any]:
+    """The overnight planner settings stored in an options mapping."""
+    return {k: options[k] for k in PLANNER_OPTION_KEYS if k in options}
 
 
 _OPTION_DEFAULTS: dict[str, Any] = {

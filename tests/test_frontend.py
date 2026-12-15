@@ -64,6 +64,7 @@ def test_cards_bundle_defines_all_cards_and_valid_entity_ids() -> None:
         "sungrow-ems-power-flow-card",
         "sungrow-ems-energy-bar-card",
         "sungrow-ems-cost-card",
+        "sungrow-ems-planner-card",
     )
     for card_type in expected_cards:
         assert f'type: "{card_type}"' in source

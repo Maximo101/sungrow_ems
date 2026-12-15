@@ -172,6 +172,7 @@
           "spike_rebaseline_count": "Spike filter: readings needed to accept a new baseline",
           "free_energy_enabled": "Enable free-energy window tracker",
           "pricing_enabled": "Enable electricity pricing & cost tracker",
+          "planner_enabled": "Enable battery & overnight load planner",
           "control_enabled": "Enable control (advanced)",
           "pvoutput_enabled": "Enable PVOutput"
         },
@@ -188,6 +189,7 @@
           "spike_rebaseline_count": "After this many consecutive, consistent out-of-range readings the Safe meters accept the new value instead of holding the old one forever. Default 3.",
           "free_energy_enabled": "Track grid import during a daily free-energy or capped off-peak window and expose a Free energy active binary sensor plus Used and Remaining sensors. Read-only and purely local.",
           "pricing_enabled": "Track live electricity import prices, feed-in tariffs, daily and yesterday net costs (including daily supply charge), and cumulative cost/credit totals using Home Assistant's configured currency. Read-only and purely local.",
+          "planner_enabled": "Learn hourly household load (excluding EV charging), optionally read external solar forecast entities (such as Solcast PV Forecast), and calculate required overnight SoC, exportable battery surplus and estimated sunrise SoC. Read-only and purely local.",
           "control_enabled": "Off by default: the integration only reads. When on, a small set of settings can be written (Backup reserve, iHM energy management mode, EV charger mode, AC22 charge current, forced charge). Every write is range-checked, rate-limited, skipped when nothing changes and read back to confirm. The next step has the control settings.",
           "pvoutput_enabled": "Upload solar and consumption data to PVOutput.org. When on, the next steps ask for the account, schedule and values."
         }
@@ -248,6 +250,32 @@
           "pricing_fit_peak_end": "Local time when the peak feed-in window ends. Overnight windows are supported.",
           "pricing_fit_peak_rate": "Export credit rate during the peak feed-in window.",
           "pricing_fit_peak_cap": "Optional daily kWh limit for the peak feed-in window (0 = unlimited). Once exceeded, export reverts to the Default feed-in tariff."
+        }
+      },
+      "planner": {
+        "title": "Battery & overnight load planner",
+        "description": "Learns typical hourly household consumption (excluding EV charging) and calculates overnight reserve and exportable battery surplus. Optional solar forecast entities (e.g. Solcast PV Forecast) switch the refill target to your free-energy window on low-solar days. Read-only and purely local.",
+        "data": {
+          "planner_solar_start": "Typical solar start time",
+          "planner_safety_buffer_soc": "Safety buffer above backup reserve",
+          "planner_fallback_load_kw": "Fallback average hourly load",
+          "planner_learning_days": "Load learning window",
+          "planner_weekend_split": "Separate weekday and weekend profiles",
+          "planner_forecast_today": "Solar forecast today entity (optional)",
+          "planner_forecast_tomorrow": "Solar forecast tomorrow entity (optional)",
+          "planner_low_solar_kwh": "Low-solar forecast threshold",
+          "planner_calibration_enabled": "Enable local forecast self-calibration"
+        },
+        "data_description": {
+          "planner_solar_start": "Local time when solar generation normally begins covering house load (default 07:30).",
+          "planner_safety_buffer_soc": "Extra SoC margin kept above the inverter's Backup reserve SoC (default 10 %).",
+          "planner_fallback_load_kw": "Assumed average hourly house load (kW / kWh per hour) used while learning the first days of history.",
+          "planner_learning_days": "Rolling exponential moving average window in days (7–60, default 21).",
+          "planner_weekend_split": "Learn separate 24-hour load profiles for Monday–Friday and Saturday–Sunday.",
+          "planner_forecast_today": "Optional Home Assistant sensor reporting today's solar forecast in kWh or Wh (e.g. Solcast forecast_today).",
+          "planner_forecast_tomorrow": "Optional Home Assistant sensor reporting tomorrow's solar forecast in kWh or Wh (e.g. Solcast forecast_tomorrow).",
+          "planner_low_solar_kwh": "If the solar forecast is below this kWh threshold and a Free-energy or Pricing special window is enabled, the planner targets that window's start time instead of solar start.",
+          "planner_calibration_enabled": "Automatically scale solar forecasts by a rolling local ratio of actual daily PV generation vs morning forecast (clamped to 0.5–1.5)."
         }
       },
       "control": {

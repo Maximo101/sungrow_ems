@@ -316,3 +316,34 @@ DEFAULT_PRICING_FIT_PEAK_CAP: Final = 0.0
 MAX_PRICING_RATE: Final = 50.0
 MAX_PRICING_DAILY_SUPPLY: Final = 100.0
 MAX_PRICING_CAP: Final = 500.0
+
+# ---------------------------------------------------------------------------
+# Battery & overnight load planner (optional, off by default).
+# Stored in entry.options. Purely local & read-only.
+# ---------------------------------------------------------------------------
+CONF_PLANNER_ENABLED: Final = "planner_enabled"
+CONF_PLANNER_SOLAR_START: Final = "planner_solar_start"
+CONF_PLANNER_SAFETY_BUFFER_SOC: Final = "planner_safety_buffer_soc"
+CONF_PLANNER_FALLBACK_LOAD_KW: Final = "planner_fallback_load_kw"
+CONF_PLANNER_LEARNING_DAYS: Final = "planner_learning_days"
+CONF_PLANNER_WEEKEND_SPLIT: Final = "planner_weekend_split"
+CONF_PLANNER_FORECAST_TODAY: Final = "planner_forecast_today"
+CONF_PLANNER_FORECAST_TOMORROW: Final = "planner_forecast_tomorrow"
+CONF_PLANNER_LOW_SOLAR_KWH: Final = "planner_low_solar_kwh"
+CONF_PLANNER_CALIBRATION_ENABLED: Final = "planner_calibration_enabled"
+
+DEFAULT_PLANNER_SOLAR_START: Final = "07:30:00"
+DEFAULT_PLANNER_SAFETY_BUFFER_SOC: Final = 10.0
+DEFAULT_PLANNER_FALLBACK_LOAD_KW: Final = 0.8
+DEFAULT_PLANNER_LEARNING_DAYS: Final = 21
+DEFAULT_PLANNER_WEEKEND_SPLIT: Final = True
+DEFAULT_PLANNER_LOW_SOLAR_KWH: Final = 15.0
+DEFAULT_PLANNER_CALIBRATION_ENABLED: Final = False
+
+MIN_PLANNER_SAFETY_BUFFER_SOC: Final = 0.0
+MAX_PLANNER_SAFETY_BUFFER_SOC: Final = 50.0
+MIN_PLANNER_FALLBACK_LOAD_KW: Final = 0.05
+MAX_PLANNER_FALLBACK_LOAD_KW: Final = 20.0
+MIN_PLANNER_LEARNING_DAYS: Final = 7
+MAX_PLANNER_LEARNING_DAYS: Final = 60
+MAX_PLANNER_LOW_SOLAR_KWH: Final = 200.0

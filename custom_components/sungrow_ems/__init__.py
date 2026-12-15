@@ -65,6 +65,7 @@ from .const import (
     CONF_INVERTER_HOST,
     CONF_INVERTER_PORT,
     CONF_INVERTER_SCAN_INTERVAL,
+    CONF_PLANNER_ENABLED,
     CONF_PRICING_ENABLED,
     CONF_PVOUTPUT_ENABLED,
     CONF_RETRIES,
@@ -109,6 +110,7 @@ from .force_charge import Method
 from .free_energy import FreeEnergySettings, FreeEnergyTracker
 from .frontend import async_register_frontend
 from .modbus import SungrowModbusHub
+from .planner import BatteryPlanner, PlannerSettings
 from .pricing import PricingSettings, PricingTracker
 from .profiles import THREE_PHASE_KEYS
 from .pvoutput import PVOutputSettings, PVOutputUploader
@@ -430,6 +432,13 @@ async def async_setup_entry(hass: HomeAssistant, entry: SungrowEmsConfigEntry) -
             hass, entry, runtime, PricingSettings.from_options(entry.options)
         )
         entry.async_on_unload(runtime.pricing.async_start())
+
+    if get_option(entry, CONF_PLANNER_ENABLED, False):
+        runtime.planner = BatteryPlanner(
+            hass, entry, runtime, PlannerSettings.from_options(entry.options)
+        )
+        await runtime.planner.async_load()
+        entry.async_on_unload(runtime.planner.async_start())
 
     if get_option(entry, CONF_PVOUTPUT_ENABLED, False):
         # Optional cloud upload. It only reads the snapshots above; a PVOutput

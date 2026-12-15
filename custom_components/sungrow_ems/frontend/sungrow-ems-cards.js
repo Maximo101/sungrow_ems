@@ -10,6 +10,7 @@
  *   5. custom:sungrow-ems-power-flow-card          (Animated SVG Live Power Flow)
  *   6. custom:sungrow-ems-energy-bar-card          (Day/Week/Month Stacked Energy Bars)
  *   7. custom:sungrow-ems-cost-card                (Compact Electricity Cost Summary)
+ *   8. custom:sungrow-ems-planner-card             (Compact Overnight Load & Surplus Planner)
  */
 
 (() => {
@@ -63,6 +64,11 @@
     yesterdayNetCost: "sensor.sungrow_ems_ihomemanager_yesterday_net_cost",
     totalCost: "sensor.sungrow_ems_ihomemanager_total_electricity_cost",
     totalCredit: "sensor.sungrow_ems_ihomemanager_total_export_credit",
+    predictedOvernightLoad: "sensor.sungrow_ems_ihomemanager_predicted_overnight_load",
+    requiredOvernightSoc: "sensor.sungrow_ems_ihomemanager_required_overnight_soc",
+    exportableSurplusKwh: "sensor.sungrow_ems_ihomemanager_exportable_battery_surplus",
+    exportableSurplusSoc: "sensor.sungrow_ems_ihomemanager_exportable_surplus_soc",
+    estimatedSunriseSoc: "sensor.sungrow_ems_ihomemanager_estimated_sunrise_soc",
   };
 
   /* ------------------------------------------------------------------ *
@@ -1941,26 +1947,26 @@
       const battLabel =
         battW < -20 ? "Charging" : battW > 20 ? "Discharging" : "Battery";
 
-      // SVG coordinates (viewBox 340 x 260, hub centre at 170, 130)
+      // SVG coordinates (viewBox 340 x 284, hub centre at 170, 142)
       const cx = 170;
-      const cy = 130;
+      const cy = 142;
       const paths = [
-        // Solar (170, 44) -> Hub (170, 130)
-        this._flowPath("p-solar", `M ${cx} 68 L ${cx} ${cy}`, pvW, COLORS.solar, false),
-        // Grid (56, 130) <-> Hub (170, 130): import flows left->hub, export hub->left
+        // Solar (170, 50) -> Hub (170, 142)
+        this._flowPath("p-solar", `M ${cx} 82 L ${cx} ${cy}`, pvW, COLORS.solar, false),
+        // Grid (52, 142) <-> Hub (170, 142): import flows left->hub, export hub->left
         this._flowPath(
           "p-grid",
-          `M 82 ${cy} L ${cx} ${cy}`,
+          `M 84 ${cy} L ${cx} ${cy}`,
           Math.abs(gridImportW),
           COLORS.grid,
           gridImportW < 0
         ),
-        // Hub (170, 130) -> Home (284, 130)
-        this._flowPath("p-home", `M ${cx} ${cy} L 258 ${cy}`, homeW, COLORS.home, false),
-        // Hub (170, 130) <-> Battery (170, 216): charge hub->batt (battW < 0), discharge batt->hub (battW > 0)
+        // Hub (170, 142) -> Home (288, 142)
+        this._flowPath("p-home", `M ${cx} ${cy} L 256 ${cy}`, homeW, COLORS.home, false),
+        // Hub (170, 142) <-> Battery (170, 232): charge hub->batt (battW < 0), discharge batt->hub (battW > 0)
         this._flowPath(
           "p-batt",
-          `M ${cx} ${cy} L ${cx} 192`,
+          `M ${cx} ${cy} L ${cx} 200`,
           Math.abs(battW),
           COLORS.battery,
           battW > 0
@@ -1970,7 +1976,7 @@
         paths.push(
           this._flowPath(
             "p-ev",
-            `M ${cx} ${cy} Q 230 100 264 62`,
+            `M ${cx} ${cy} Q 230 108 264 72`,
             evW,
             COLORS.ev,
             false
@@ -1978,14 +1984,34 @@
         );
       }
 
-      const node = (x, y, color, label, valText, subText, entityId) => `
-        <g class="node" data-entity="${escapeHtml(entityId)}" transform="translate(${x}, ${y})">
-          <circle r="30" fill="var(--card-background-color, #1e1e1e)" stroke="${color}" stroke-width="2.6" />
-          <text y="-7" text-anchor="middle" class="n-val" fill="${color}">${escapeHtml(valText)}</text>
-          <text y="8" text-anchor="middle" class="n-lbl">${escapeHtml(label)}</text>
-          ${subText ? `<text y="20" text-anchor="middle" class="n-sub">${escapeHtml(subText)}</text>` : ""}
-        </g>
-      `;
+      const ICONS = {
+        solar:
+          "M12,7A5,5 0 0,1 17,12A5,5 0 0,1 12,17A5,5 0 0,1 7,12A5,5 0 0,1 12,7M12,9A3,3 0 0,0 9,12A3,3 0 0,0 12,15A3,3 0 0,0 15,12A3,3 0 0,0 12,9M12,2L14.39,5.42C13.65,5.15 12.84,5 12,5C11.16,5 10.35,5.15 9.61,5.42L12,2M3.34,7L7.5,6.65C6.9,7.16 6.36,7.78 5.94,8.5C5.5,9.24 5.25,10 5.11,10.79L3.34,7M3.36,17L5.12,13.23C5.26,14 5.53,14.78 5.95,15.5C6.37,16.24 6.91,16.86 7.5,17.37L3.36,17M20.65,7L18.88,10.77C18.74,10 18.47,9.23 18.05,8.5C17.63,7.78 17.1,7.15 16.5,6.64L20.65,7M20.64,17L16.5,17.36C17.09,16.85 17.62,16.22 18.04,15.5C18.46,14.77 18.73,14 18.87,13.21L20.64,17M12,22L9.59,18.56C10.33,18.83 11.14,19 12,19C12.82,19 13.63,18.83 14.37,18.56L12,22Z",
+        grid:
+          "M8.28,5.45L6.5,4.55L7.76,2H16.23L17.5,4.55L15.72,5.44L15,4H9L8.28,5.45M18.62,8H14.09L13.3,5H10.7L9.91,8H5.38L4.1,10.55L5.89,11.44L6.62,10H9.38L8.11,15H5.5V17H7.6L6.06,22H8.15L9.14,18.75L12,20.75L14.86,18.75L15.85,22H17.94L16.4,17H18.5V15H15.89L14.62,10H17.38L18.11,11.45L19.9,10.55L18.62,8M12,18.3L9.82,16.78L10.35,15H13.65L14.18,16.78L12,18.3M10.95,13L11.45,10H12.55L13.05,13H10.95Z",
+        home: "M10,20V14H14V20H19V12H22L12,3L2,12H5V20H10Z",
+        battery:
+          "M16.67,4H15V2H9V4H7.33A1.33,1.33 0 0,0 6,5.33V20.67C6,21.4 6.6,22 7.33,22H16.67A1.33,1.33 0 0,0 18,20.67V5.33C18,4.6 17.4,4 16.67,4M16,13H8V6H16V13Z",
+        ev: "M18.92,2C18.72,1.42 18.16,1 17.5,1H6.5C5.84,1 5.29,1.42 5.08,2L3,8V16C3,16.55 3.45,17 4,17H5C5.55,17 6,16.55 6,16V15H18V16C18,16.55 18.45,17 19,17H20C20.55,17 21,16.55 21,16V8L18.92,2M6.5,12C5.67,12 5,11.33 5,10.5C5,9.67 5.67,9 6.5,9C7.33,9 8,9.67 8,10.5C8,11.33 7.33,12 6.5,12M17.5,12C16.67,12 16,11.33 16,10.5C16,9.67 16.67,9 17.5,9C18.33,9 19,9.67 19,10.5C19,11.33 18.33,12 17.5,12M5,7L6.5,2.5H17.5L19,7H5M7,20H11V18L17,21H13V23L7,20Z",
+      };
+
+      const node = (x, y, color, label, valText, subText, entityId, iconKey, labelAbove = false) => {
+        const hasSub = Boolean(subText);
+        const iconY = hasSub ? -21 : -19;
+        const valY = hasSub ? 11 : 15;
+        const labelY = labelAbove ? -38 : 44;
+        return `
+          <g class="node" data-entity="${escapeHtml(entityId)}" transform="translate(${x}, ${y})">
+            <text y="${labelY}" text-anchor="middle" class="n-lbl">${escapeHtml(label)}</text>
+            <circle r="31" fill="var(--card-background-color, #1e1e1e)" stroke="${color}" stroke-width="2.6" />
+            <g transform="translate(-9.5, ${iconY}) scale(0.79)">
+              <path d="${ICONS[iconKey]}" fill="${color}" />
+            </g>
+            <text y="${valY}" text-anchor="middle" class="n-val" fill="${color}">${escapeHtml(valText)}</text>
+            ${hasSub ? `<text y="22" text-anchor="middle" class="n-sub">${escapeHtml(subText)}</text>` : ""}
+          </g>
+        `;
+      };
 
       const showFooter = this._config.show_battery_footer !== false;
       const footerHtml = showFooter
@@ -2002,7 +2028,7 @@
               <span class="f-val">${escapeHtml(batteryStatus)}</span>
             </div>
             <div class="f-item" data-entity="${escapeHtml(footerMetricEntity)}">
-              <span class="f-dot" style="background:${COLORS.solar}"></span>
+              <span class="f-dot" style="background:${COLORS.soc}"></span>
               <span class="f-lbl">${escapeHtml(footerMetricLabel)}</span>
               <span class="f-val">${escapeHtml(footerMetricValue)}</span>
             </div>
@@ -2067,14 +2093,14 @@
         <ha-card>
           <div class="title">${escapeHtml(title)}</div>
           <div class="flow-wrap">
-            <svg class="flow" viewBox="0 0 340 260" role="img" aria-label="${escapeHtml(title)}">
+            <svg class="flow" viewBox="0 0 340 284" role="img" aria-label="${escapeHtml(title)}">
               ${paths.join("")}
               <circle cx="${cx}" cy="${cy}" r="10" fill="var(--card-background-color, #1e1e1e)" stroke="var(--divider-color, rgba(128,128,128,0.5))" stroke-width="2" />
-              ${node(cx, 38, COLORS.solar, "Solar", formatPower(pvW), "", e.pv)}
-              ${node(52, cy, COLORS.grid, gridLabel, formatPower(Math.abs(gridImportW)), "", e.grid)}
-              ${node(288, cy, COLORS.home, "Home", formatPower(homeW), "", e.home)}
-              ${node(cx, 222, COLORS.battery, battLabel, formatPower(Math.abs(battW)), soc !== null ? `${Math.round(soc)}%` : "", e.battery)}
-              ${hasEv ? node(284, 44, COLORS.ev, "EV", formatPower(evW), evSoc !== null ? `${Math.round(evSoc)}%` : "", e.ev) : ""}
+              ${node(cx, 50, COLORS.solar, "Solar", formatPower(pvW), "", e.pv, "solar", true)}
+              ${node(52, cy, COLORS.grid, gridLabel, formatPower(Math.abs(gridImportW)), "", e.grid, "grid", false)}
+              ${node(288, cy, COLORS.home, "Home", formatPower(homeW), "", e.home, "home", false)}
+              ${node(cx, 232, COLORS.battery, battLabel, formatPower(Math.abs(battW)), soc !== null ? `${Math.round(soc)}%` : "", e.battery, "battery", false)}
+              ${hasEv ? node(284, 52, COLORS.ev, "EV", formatPower(evW), evSoc !== null ? `${Math.round(evSoc)}%` : "", e.ev, "ev", true) : ""}
             </svg>
           </div>
           ${footerHtml}
@@ -2747,6 +2773,317 @@
   }
 
   /* ------------------------------------------------------------------ *
+   * Card 8: Overnight Planner (Compact Load, Reserve & Surplus Summary)
+   * ------------------------------------------------------------------ */
+
+  class SungrowPlannerCard extends HTMLElement {
+    constructor() {
+      super();
+      this.attachShadow({ mode: "open" });
+      this._config = {};
+      this._hass = null;
+      this._lastSig = "";
+    }
+
+    static getStubConfig(hass) {
+      return {
+        title: "Overnight Planner",
+        predicted_load_entity: findOptionalEntity(
+          hass,
+          DEFAULT_ENTITIES.predictedOvernightLoad,
+          "_predicted_overnight_load"
+        ),
+        required_soc_entity: findOptionalEntity(
+          hass,
+          DEFAULT_ENTITIES.requiredOvernightSoc,
+          "_required_overnight_soc"
+        ),
+        surplus_kwh_entity: findOptionalEntity(
+          hass,
+          DEFAULT_ENTITIES.exportableSurplusKwh,
+          "_exportable_battery_surplus"
+        ),
+        surplus_soc_entity: findOptionalEntity(
+          hass,
+          DEFAULT_ENTITIES.exportableSurplusSoc,
+          "_exportable_surplus_soc"
+        ),
+        sunrise_soc_entity: findOptionalEntity(
+          hass,
+          DEFAULT_ENTITIES.estimatedSunriseSoc,
+          "_estimated_sunrise_soc"
+        ),
+        battery_soc_entity: findOptionalEntity(
+          hass,
+          DEFAULT_ENTITIES.batterySoc,
+          "_battery_soc"
+        ),
+      };
+    }
+
+    static getConfigForm() {
+      return {
+        schema: [
+          { name: "title", selector: { text: {} } },
+          { name: "predicted_load_entity", selector: { entity: { domain: "sensor" } } },
+          { name: "required_soc_entity", selector: { entity: { domain: "sensor" } } },
+          { name: "surplus_kwh_entity", selector: { entity: { domain: "sensor" } } },
+          { name: "surplus_soc_entity", selector: { entity: { domain: "sensor" } } },
+          { name: "sunrise_soc_entity", selector: { entity: { domain: "sensor" } } },
+          { name: "battery_soc_entity", selector: { entity: { domain: "sensor" } } },
+        ],
+        computeLabel: (schema) => {
+          const labels = {
+            title: "Card title",
+            predicted_load_entity: "Predicted overnight load",
+            required_soc_entity: "Required overnight SoC",
+            surplus_kwh_entity: "Exportable battery surplus (kWh)",
+            surplus_soc_entity: "Exportable surplus SoC (%)",
+            sunrise_soc_entity: "Estimated sunrise SoC",
+            battery_soc_entity: "Battery SoC (%)",
+          };
+          return labels[schema.name] || schema.name;
+        },
+      };
+    }
+
+    setConfig(config) {
+      this._config = { ...(config || {}) };
+      this._lastSig = "";
+      this._render();
+    }
+
+    _resolve() {
+      const cfg = this._config;
+      return {
+        load:
+          cfg.predicted_load_entity ||
+          findOptionalEntity(
+            this._hass,
+            DEFAULT_ENTITIES.predictedOvernightLoad,
+            "_predicted_overnight_load"
+          ),
+        reqSoc:
+          cfg.required_soc_entity ||
+          findOptionalEntity(
+            this._hass,
+            DEFAULT_ENTITIES.requiredOvernightSoc,
+            "_required_overnight_soc"
+          ),
+        surplusKwh:
+          cfg.surplus_kwh_entity ||
+          findOptionalEntity(
+            this._hass,
+            DEFAULT_ENTITIES.exportableSurplusKwh,
+            "_exportable_battery_surplus"
+          ),
+        surplusSoc:
+          cfg.surplus_soc_entity ||
+          findOptionalEntity(
+            this._hass,
+            DEFAULT_ENTITIES.exportableSurplusSoc,
+            "_exportable_surplus_soc"
+          ),
+        sunriseSoc:
+          cfg.sunrise_soc_entity ||
+          findOptionalEntity(
+            this._hass,
+            DEFAULT_ENTITIES.estimatedSunriseSoc,
+            "_estimated_sunrise_soc"
+          ),
+        soc:
+          cfg.battery_soc_entity ||
+          findOptionalEntity(
+            this._hass,
+            DEFAULT_ENTITIES.batterySoc,
+            "_battery_soc"
+          ),
+      };
+    }
+
+    set hass(hass) {
+      this._hass = hass;
+      const e = this._resolve();
+      const loadAttrs = e.load && hass?.states?.[e.load]?.attributes;
+      const sig =
+        Object.values(e)
+          .map((id) => `${id}:${id && hass?.states?.[id] ? hass.states[id].state : ""}`)
+          .join("|") +
+        `|${loadAttrs?.next_refill_time || ""}|${loadAttrs?.refill_source || ""}`;
+      if (sig !== this._lastSig) {
+        this._lastSig = sig;
+        this._render();
+      }
+    }
+
+    getCardSize() {
+      return 4;
+    }
+
+    getGridOptions() {
+      return { rows: 4, columns: 6, min_rows: 3, min_columns: 6 };
+    }
+
+    _render() {
+      if (!this.shadowRoot) return;
+      const title = this._config.title || "Overnight Planner";
+      const e = this._resolve();
+
+      const loadVal = getNumericState(this._hass, e.load);
+      const reqSoc = getNumericState(this._hass, e.reqSoc);
+      const surplusKwh = getNumericState(this._hass, e.surplusKwh);
+      const surplusSoc = getNumericState(this._hass, e.surplusSoc);
+      const sunriseSoc = getNumericState(this._hass, e.sunriseSoc);
+      const curSoc = getNumericState(this._hass, e.soc);
+
+      const attrs = (e.load && this._hass?.states?.[e.load]?.attributes) || {};
+      const refillSource = attrs.refill_source || "";
+      const lowSolar = Boolean(attrs.low_solar_active);
+      const hoursLeft =
+        typeof attrs.hours_to_refill === "number" ? attrs.hours_to_refill : null;
+      const learnedDays =
+        typeof attrs.learned_days === "number" ? attrs.learned_days : null;
+      const forecastTmr =
+        typeof attrs.forecast_tomorrow_kwh === "number"
+          ? attrs.forecast_tomorrow_kwh
+          : null;
+
+      let refillTimeLabel = "";
+      if (attrs.next_refill_time) {
+        const dt = new Date(attrs.next_refill_time);
+        if (!Number.isNaN(dt.getTime())) {
+          refillTimeLabel = `${String(dt.getHours()).padStart(2, "0")}:${String(
+            dt.getMinutes()
+          ).padStart(2, "0")}`;
+        }
+      }
+      const sourceLabel =
+        refillSource === "free_energy_window" || refillSource === "pricing_special_window"
+          ? "Free window"
+          : "Solar";
+      const badgeText = refillTimeLabel
+        ? `${sourceLabel} ${refillTimeLabel}`
+        : "";
+
+      const hasAny = Boolean(
+        e.load || e.reqSoc || e.surplusKwh || e.surplusSoc || e.sunriseSoc
+      );
+
+      let progressHtml = "";
+      if (hasAny && curSoc !== null && reqSoc !== null) {
+        const clampedCur = Math.max(0, Math.min(100, curSoc));
+        const clampedReq = Math.max(0, Math.min(100, reqSoc));
+        const hasSurplus = clampedCur > clampedReq;
+        progressHtml = `
+          <div class="soc-bar-wrap" title="Battery SoC ${clampedCur.toFixed(0)}% vs Required ${clampedReq.toFixed(0)}%">
+            <div class="soc-bar-bg">
+              <div class="soc-bar-fill" style="width:${clampedCur.toFixed(1)}%;background:${hasSurplus ? COLORS.battery : COLORS.solar};"></div>
+              <div class="soc-bar-marker" style="left:${clampedReq.toFixed(1)}%;"></div>
+            </div>
+            <div class="soc-bar-meta">
+              <span>SoC ${clampedCur.toFixed(0)}%</span>
+              <span>Req ${clampedReq.toFixed(0)}%</span>
+            </div>
+          </div>
+        `;
+      }
+
+      const loadSub =
+        hoursLeft !== null
+          ? `next ${hoursLeft.toFixed(1)} h`
+          : learnedDays !== null
+            ? `${learnedDays.toFixed(1)} d learned`
+            : "";
+      const surplusSub =
+        surplusSoc !== null ? `${surplusSoc.toFixed(1)} % SoC` : "";
+      const sunriseSub =
+        forecastTmr !== null
+          ? `tmr ${forecastTmr.toFixed(1)} kWh`
+          : learnedDays !== null
+            ? `${learnedDays.toFixed(1)} d learned`
+            : "";
+
+      const bodyHtml = !hasAny
+        ? `<div class="empty">Enable <strong>Battery &amp; overnight load planner</strong> in Sungrow EMS Configure options to populate this card.</div>`
+        : `
+          ${progressHtml}
+          <div class="grid">
+            <div class="tile" data-entity="${escapeHtml(e.load)}">
+              <div class="bar" style="background:${COLORS.home}"></div>
+              <div class="tile-body">
+                <div class="lbl">Predicted load</div>
+                <div class="val">${loadVal !== null ? `${loadVal.toFixed(2)}<span class="u">kWh</span>` : "--"}</div>
+                ${loadSub ? `<div class="sub">${escapeHtml(loadSub)}</div>` : ""}
+              </div>
+            </div>
+            <div class="tile" data-entity="${escapeHtml(e.reqSoc)}">
+              <div class="bar" style="background:${COLORS.solar}"></div>
+              <div class="tile-body">
+                <div class="lbl">Required SoC</div>
+                <div class="val">${reqSoc !== null ? `${reqSoc.toFixed(1)}<span class="u">%</span>` : "--"}</div>
+                <div class="sub">incl. safety buffer</div>
+              </div>
+            </div>
+            <div class="tile" data-entity="${escapeHtml(e.surplusKwh)}">
+              <div class="bar" style="background:${surplusKwh !== null && surplusKwh > 0 ? COLORS.battery : COLORS.grid}"></div>
+              <div class="tile-body">
+                <div class="lbl">Exportable surplus</div>
+                <div class="val ${surplusKwh !== null && surplusKwh > 0 ? "surplus" : ""}">${surplusKwh !== null ? `${surplusKwh.toFixed(2)}<span class="u">kWh</span>` : "--"}</div>
+                ${surplusSub ? `<div class="sub">${escapeHtml(surplusSub)}</div>` : ""}
+              </div>
+            </div>
+            <div class="tile" data-entity="${escapeHtml(e.sunriseSoc)}">
+              <div class="bar" style="background:${COLORS.soc}"></div>
+              <div class="tile-body">
+                <div class="lbl">Est. sunrise SoC</div>
+                <div class="val">${sunriseSoc !== null ? `${sunriseSoc.toFixed(1)}<span class="u">%</span>` : "--"}</div>
+                ${sunriseSub ? `<div class="sub">${escapeHtml(sunriseSub)}</div>` : ""}
+              </div>
+            </div>
+          </div>
+        `;
+
+      this.shadowRoot.innerHTML = `
+        <style>
+          :host { display: block; }
+          ha-card { padding: 16px; box-sizing: border-box; display: flex; flex-direction: column; gap: 10px; }
+          .hdr { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: nowrap; }
+          .title { font-size: 1.05rem; font-weight: 500; color: var(--primary-text-color); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+          .badge { font-size: 0.72rem; font-weight: 500; padding: 2px 8px; border-radius: 999px; background: rgba(245,147,34,0.16); color: ${COLORS.solar}; white-space: nowrap; flex: 0 0 auto; }
+          .badge.low { background: rgba(91,132,246,0.18); color: ${COLORS.grid}; }
+          .soc-bar-wrap { display: flex; flex-direction: column; gap: 4px; }
+          .soc-bar-bg { position: relative; height: 8px; border-radius: 6px; background: var(--secondary-background-color, rgba(128,128,128,0.18)); overflow: visible; }
+          .soc-bar-fill { height: 100%; border-radius: 6px; transition: width 0.3s ease; }
+          .soc-bar-marker { position: absolute; top: -2px; bottom: -2px; width: 2px; background: var(--primary-text-color); border-radius: 2px; }
+          .soc-bar-meta { display: flex; justify-content: space-between; font-size: 0.72rem; color: var(--secondary-text-color); font-variant-numeric: tabular-nums; }
+          .grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+          .tile { display: flex; align-items: stretch; gap: 8px; padding: 8px 10px; border-radius: 10px; cursor: pointer; background: var(--secondary-background-color, rgba(128,128,128,0.08)); min-width: 0; overflow: hidden; }
+          .tile:hover { filter: brightness(1.06); }
+          .bar { width: 4px; border-radius: 4px; flex: 0 0 4px; }
+          .tile-body { min-width: 0; flex: 1 1 auto; }
+          .lbl { font-size: 0.74rem; color: var(--secondary-text-color); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+          .val { font-size: 1.08rem; font-weight: 600; color: var(--primary-text-color); font-variant-numeric: tabular-nums; margin-top: 2px; white-space: nowrap; }
+          .val.surplus { color: ${COLORS.battery}; }
+          .sub { font-size: 0.7rem; color: var(--secondary-text-color); margin-top: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+          .u { font-size: 0.74rem; font-weight: 400; color: var(--secondary-text-color); margin-left: 2px; }
+          .empty { font-size: 0.85rem; color: var(--secondary-text-color); line-height: 1.4; }
+        </style>
+        <ha-card>
+          <div class="hdr">
+            <div class="title">${escapeHtml(title)}</div>
+            ${badgeText ? `<span class="badge ${lowSolar ? "low" : ""}">${escapeHtml(badgeText)}</span>` : ""}
+          </div>
+          ${bodyHtml}
+        </ha-card>
+      `;
+
+      this.shadowRoot.querySelectorAll(".tile[data-entity]").forEach((el) => {
+        el.addEventListener("click", () => openMoreInfo(this, el.getAttribute("data-entity")));
+      });
+    }
+  }
+
+  /* ------------------------------------------------------------------ *
    * Register custom elements and Home Assistant card picker metadata
    * ------------------------------------------------------------------ */
 
@@ -2792,6 +3129,12 @@
       cls: SungrowCostCard,
       name: "Sungrow EMS: Electricity Cost",
       description: "Compact summary card for current electricity price, feed-in tariff, today's net cost, and yesterday's net cost.",
+    },
+    {
+      type: "sungrow-ems-planner-card",
+      cls: SungrowPlannerCard,
+      name: "Sungrow EMS: Overnight Planner",
+      description: "Compact summary card for predicted overnight load, required SoC, exportable battery surplus, and estimated sunrise SoC.",
     },
   ];
 

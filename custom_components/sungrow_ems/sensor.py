@@ -16,7 +16,7 @@ from homeassistant.components.sensor import (
     SensorExtraStoredData,
     SensorStateClass,
 )
-from homeassistant.const import EntityCategory, UnitOfEnergy
+from homeassistant.const import PERCENTAGE, EntityCategory, UnitOfEnergy
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
@@ -37,6 +37,15 @@ from .free_energy import (
     FREE_ENERGY_REMAINING_KEY,
     FREE_ENERGY_USED_KEY,
     FreeEnergyTracker,
+)
+from .planner import (
+    PLANNER_ESTIMATED_SUNRISE_SOC_KEY,
+    PLANNER_EXPORTABLE_SURPLUS_KWH_KEY,
+    PLANNER_EXPORTABLE_SURPLUS_SOC_KEY,
+    PLANNER_PREDICTED_OVERNIGHT_LOAD_KEY,
+    PLANNER_REQUIRED_OVERNIGHT_SOC_KEY,
+    PLANNER_SENSOR_KEYS,
+    BatteryPlanner,
 )
 from .pricing import (
     PRICING_CURRENT_FIT_KEY,
@@ -151,6 +160,26 @@ async def async_setup_entry(
     else:
         registry = er.async_get(hass)
         for key in PRICING_SENSOR_KEYS:
+            stale = registry.async_get_entity_id(
+                "sensor", DOMAIN, make_unique_id(entry, key)
+            )
+            if stale is not None:
+                registry.async_remove(stale)
+
+    if runtime.planner is not None:
+        pl_coord = runtime.ihm or runtime.inverter
+        entities.extend(
+            (
+                PlannerPredictedOvernightLoadSensor(pl_coord, runtime.planner),
+                PlannerRequiredOvernightSocSensor(pl_coord, runtime.planner),
+                PlannerExportableSurplusKwhSensor(pl_coord, runtime.planner),
+                PlannerExportableSurplusSocSensor(pl_coord, runtime.planner),
+                PlannerEstimatedSunriseSocSensor(pl_coord, runtime.planner),
+            )
+        )
+    else:
+        registry = er.async_get(hass)
+        for key in PLANNER_SENSOR_KEYS:
             stale = registry.async_get_entity_id(
                 "sensor", DOMAIN, make_unique_id(entry, key)
             )
@@ -980,3 +1009,215 @@ class PricingTotalExportCreditSensor(_PricingSensorBase):
         if not self._tracker.is_ready:
             return None
         return round(self._tracker.total_export_credit, 4)
+
+
+# ---------------------------------------------------------------------------
+# Battery & overnight load planner sensors (opt-in, purely local, read-only)
+# ---------------------------------------------------------------------------
+
+
+class _PlannerSensorBase(SungrowNamedEntity, SensorEntity):
+    """Shared base for the optional overnight load planner sensors."""
+
+    _attr_should_poll = False
+    _attr_state_class = SensorStateClass.MEASUREMENT
+
+    def __init__(
+        self,
+        coordinator: SungrowEmsCoordinator,
+        planner: BatteryPlanner,
+        key: str,
+        name: str,
+    ) -> None:
+        self._planner = planner
+        self._attr_unique_id = make_unique_id(coordinator.config_entry, key)
+        self._attr_device_info = coordinator.device_info
+        self._set_names(coordinator.device, name)
+
+    async def async_added_to_hass(self) -> None:
+        await super().async_added_to_hass()
+        self.async_on_remove(self._planner.add_listener(self._async_planner_updated))
+
+    @callback
+    def _async_planner_updated(self) -> None:
+        self.async_write_ha_state()
+
+
+class PlannerPredictedOvernightLoadSensor(_PlannerSensorBase):
+    """Expected household consumption (kWh) from now until the next refill."""
+
+    _attr_device_class = SensorDeviceClass.ENERGY
+    _attr_native_unit_of_measurement = UnitOfEnergy.KILO_WATT_HOUR
+    _attr_suggested_display_precision = 2
+    _attr_icon = "mdi:home-lightning-bolt-outline"
+
+    def __init__(
+        self, coordinator: SungrowEmsCoordinator, planner: BatteryPlanner
+    ) -> None:
+        super().__init__(
+            coordinator,
+            planner,
+            PLANNER_PREDICTED_OVERNIGHT_LOAD_KEY,
+            "Predicted overnight load",
+        )
+
+    @property
+    def available(self) -> bool:
+        return self._planner.metrics is not None
+
+    @property
+    def native_value(self) -> float | None:
+        metrics = self._planner.metrics
+        return None if metrics is None else metrics.predicted_overnight_load_kwh
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        return self._planner.common_attributes()
+
+
+class PlannerRequiredOvernightSocSensor(_PlannerSensorBase):
+    """Minimum battery SoC (%) needed to cover overnight load plus safety buffer."""
+
+    _attr_device_class = SensorDeviceClass.BATTERY
+    _attr_native_unit_of_measurement = PERCENTAGE
+    _attr_suggested_display_precision = 1
+    _attr_icon = "mdi:battery-lock"
+
+    def __init__(
+        self, coordinator: SungrowEmsCoordinator, planner: BatteryPlanner
+    ) -> None:
+        super().__init__(
+            coordinator,
+            planner,
+            PLANNER_REQUIRED_OVERNIGHT_SOC_KEY,
+            "Required overnight SoC",
+        )
+
+    @property
+    def available(self) -> bool:
+        metrics = self._planner.metrics
+        return metrics is not None and metrics.required_overnight_soc is not None
+
+    @property
+    def native_value(self) -> float | None:
+        metrics = self._planner.metrics
+        return None if metrics is None else metrics.required_overnight_soc
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        metrics = self._planner.metrics
+        return {
+            **self._planner.common_attributes(),
+            "backup_reserve_soc": (
+                metrics.backup_reserve_soc if metrics is not None else None
+            ),
+            "max_soc": metrics.max_soc if metrics is not None else None,
+        }
+
+
+class PlannerExportableSurplusKwhSensor(_PlannerSensorBase):
+    """Usable battery energy (kWh) safely above Required overnight SoC."""
+
+    _attr_device_class = SensorDeviceClass.ENERGY
+    _attr_native_unit_of_measurement = UnitOfEnergy.KILO_WATT_HOUR
+    _attr_suggested_display_precision = 2
+    _attr_icon = "mdi:battery-arrow-up"
+
+    def __init__(
+        self, coordinator: SungrowEmsCoordinator, planner: BatteryPlanner
+    ) -> None:
+        super().__init__(
+            coordinator,
+            planner,
+            PLANNER_EXPORTABLE_SURPLUS_KWH_KEY,
+            "Exportable battery surplus",
+        )
+
+    @property
+    def available(self) -> bool:
+        metrics = self._planner.metrics
+        return (
+            metrics is not None and metrics.exportable_battery_surplus_kwh is not None
+        )
+
+    @property
+    def native_value(self) -> float | None:
+        metrics = self._planner.metrics
+        return None if metrics is None else metrics.exportable_battery_surplus_kwh
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        metrics = self._planner.metrics
+        return {
+            "required_overnight_soc": (
+                metrics.required_overnight_soc if metrics is not None else None
+            ),
+            "exportable_surplus_soc": (
+                metrics.exportable_surplus_soc if metrics is not None else None
+            ),
+            "usable_capacity_kwh": (
+                metrics.usable_capacity_kwh if metrics is not None else None
+            ),
+        }
+
+
+class PlannerExportableSurplusSocSensor(_PlannerSensorBase):
+    """Battery SoC (%) safely above Required overnight SoC."""
+
+    _attr_device_class = SensorDeviceClass.BATTERY
+    _attr_native_unit_of_measurement = PERCENTAGE
+    _attr_suggested_display_precision = 1
+    _attr_icon = "mdi:battery-high"
+
+    def __init__(
+        self, coordinator: SungrowEmsCoordinator, planner: BatteryPlanner
+    ) -> None:
+        super().__init__(
+            coordinator,
+            planner,
+            PLANNER_EXPORTABLE_SURPLUS_SOC_KEY,
+            "Exportable surplus SoC",
+        )
+
+    @property
+    def available(self) -> bool:
+        metrics = self._planner.metrics
+        return metrics is not None and metrics.exportable_surplus_soc is not None
+
+    @property
+    def native_value(self) -> float | None:
+        metrics = self._planner.metrics
+        return None if metrics is None else metrics.exportable_surplus_soc
+
+
+class PlannerEstimatedSunriseSocSensor(_PlannerSensorBase):
+    """Projected battery SoC (%) at the next refill time."""
+
+    _attr_device_class = SensorDeviceClass.BATTERY
+    _attr_native_unit_of_measurement = PERCENTAGE
+    _attr_suggested_display_precision = 1
+    _attr_icon = "mdi:weather-sunset-up"
+
+    def __init__(
+        self, coordinator: SungrowEmsCoordinator, planner: BatteryPlanner
+    ) -> None:
+        super().__init__(
+            coordinator,
+            planner,
+            PLANNER_ESTIMATED_SUNRISE_SOC_KEY,
+            "Estimated sunrise SoC",
+        )
+
+    @property
+    def available(self) -> bool:
+        metrics = self._planner.metrics
+        return metrics is not None and metrics.estimated_sunrise_soc is not None
+
+    @property
+    def native_value(self) -> float | None:
+        metrics = self._planner.metrics
+        return None if metrics is None else metrics.estimated_sunrise_soc
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        return self._planner.common_attributes()

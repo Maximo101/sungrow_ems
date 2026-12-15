@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.2.4
+
+### Added
+- **Optional battery & overnight load planner (Phase 1, read-only, off by default).** Enable under **Settings → Devices & services → Sungrow EMS → Configure** to learn typical hourly house consumption (00–23, with optional weekday/weekend split and automatic EV charger power exclusion) via a rolling EMA persisted across restarts in Home Assistant `Store`. Optionally link external Home Assistant solar forecast entities (e.g. Solcast PV Forecast, Forecast.Solar, Open-Meteo — kWh or Wh) with optional local self-calibration so low-solar days automatically switch the next refill target from solar start to an enabled Free-energy or Pricing special window. Exposes five read-only sensors (*Predicted overnight load*, *Required overnight SoC*, *Exportable battery surplus*, *Exportable surplus SoC*, and *Estimated sunrise SoC*) and removes them from the registry when disabled.
+- **Built-in Overnight Planner card (`custom:sungrow-ems-planner-card`).** Eighth zero-dependency built-in Lovelace card showing a current vs required SoC progress bar, refill-target badge (solar start vs free-energy window), predicted load, required SoC, exportable surplus (kWh / %) and estimated sunrise SoC.
+- **Per-device diagnostics (`async_get_device_diagnostics`).** Downloading diagnostics from the inverter or iHomeManager device page now produces separate, clearly named files scoped to that device, while the integration-level download still includes the full entry.
+
 ## 0.2.3
 
 ### Added

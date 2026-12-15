@@ -345,6 +345,18 @@ Uses Home Assistant's configured currency (`hass.config.currency`).
 | `total_electricity_cost` | `sensor.sungrow_ems_ihomemanager_total_electricity_cost` | `<currency>` | total_increasing | Cumulative daily supply charge (added once per local day) + import cost |
 | `total_export_credit` | `sensor.sungrow_ems_ihomemanager_total_export_credit` | `<currency>` | total_increasing | Cumulative export credit |
 
+### Battery & overnight load planner (+5, `planner.py`)
+
+Persists learned 24-hour household load buckets (weekday/weekend EMA, excluding EV charger power) and optional PV forecast calibration state in `.storage/sungrow_ems.planner.<entry_id>`.
+
+| Key | Entity ID (with iHM) | Unit | State class | Notes |
+|---|---|---|---|---|
+| `predicted_overnight_load` | `sensor.sungrow_ems_ihomemanager_predicted_overnight_load` | kWh | measurement | Expected house load from now until the next refill (solar start, or free/special window on low-solar days). Attributes: `next_refill_time`, `refill_source`, `low_solar_active`, `hours_to_refill`, `learned_days`, `forecast_today_kwh`, `forecast_tomorrow_kwh`, `calibration_ratio` |
+| `required_overnight_soc` | `sensor.sungrow_ems_ihomemanager_required_overnight_soc` | % | measurement | `clamp(backup_reserve + safety_buffer + (predicted_load / usable_capacity * 100), backup_reserve + safety_buffer, max_soc)` |
+| `exportable_battery_surplus` | `sensor.sungrow_ems_ihomemanager_exportable_battery_surplus` | kWh | measurement | Usable battery energy safely above `Required overnight SoC` (`usable_capacity * exportable_surplus_soc / 100`) |
+| `exportable_surplus_soc` | `sensor.sungrow_ems_ihomemanager_exportable_surplus_soc` | % | measurement | `max(0, current_soc − required_overnight_soc)` |
+| `estimated_sunrise_soc` | `sensor.sungrow_ems_ihomemanager_estimated_sunrise_soc` | % | measurement | Projected battery SoC at the next refill time given current SoC and predicted overnight load |
+
 ## Control entities (opt-in, 0.2.0)
 
 Created only while **Enable control** is on (options → *Enable control (advanced)*); removed from the registry when it is turned off. Every change goes through `controller.async_write` → `writer.SafeWriter` (allowlist `profiles.WRITE_TARGETS`, model gate, bounds, no write if unchanged, cooldown, 24 h budget, read-back). Refusals raise `write_refused`, failures `write_failed`. `PARALLEL_UPDATES = 1`.
