@@ -90,6 +90,14 @@ A selection of the entities (some are disabled by default). With an iHomeManager
 | Connection (on = being polled) | `binary_sensor.sungrow_ems_inverter_connection`, `…ihomemanager_connection` | on/off | Diagnostic |
 | Last successful poll, with counters (disabled by default) | `…inverter_last_successful_poll`, `…ihomemanager_last_successful_poll` | timestamp | Diagnostic |
 
+<p align="center">
+  <img src="https://raw.githubusercontent.com/Maximo101/sungrow_ems/main/docs/ihm1.png" alt="Sungrow EMS - IHM">
+</p>
+
+<p align="center">
+  <img src="https://raw.githubusercontent.com/Maximo101/sungrow_ems/main/docs/inverter1.png" alt="Sungrow EMS - Inverter">
+</p>
+
 ### Energy dashboard
 
 | Energy dashboard slot | Entity |
@@ -135,6 +143,10 @@ Sungrow EMS bundles eight self-contained Lovelace cards with no external depende
 
 <p align="center">
   <img src="https://raw.githubusercontent.com/Maximo101/sungrow_ems/main/docs/card2.png" alt="Sungrow EMS Energy Analysis card">
+</p>
+
+<p align="center">
+  <img src="https://raw.githubusercontent.com/Maximo101/sungrow_ems/main/docs/card4.png" alt="Sungrow EMS - Overnight Planner">
 </p>
 
 ## Features
