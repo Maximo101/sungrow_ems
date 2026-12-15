@@ -4,9 +4,9 @@
   <img src="https://raw.githubusercontent.com/Maximo101/sungrow_ems/main/custom_components/sungrow_ems/brand/logo.png" alt="Sungrow EMS Logo" width="200">
 </p>
 
-[![GitHub release (pre-release)](https://img.shields.io/github/v/release/Maximo101/sungrow_ems?include_prereleases&label=pre-release)](https://github.com/Maximo101/sungrow_ems/releases)
+[![GitHub release](https://img.shields.io/github/v/release/Maximo101/sungrow_ems)](https://github.com/Maximo101/sungrow_ems/releases)
 [![HACS Custom](https://img.shields.io/badge/HACS-Custom-orange.svg)](https://hacs.xyz/docs/faq/custom_repositories)
-![Status: Beta](https://img.shields.io/badge/status-beta-yellow)
+[![Validate](https://github.com/Maximo101/sungrow_ems/actions/workflows/validate.yml/badge.svg)](https://github.com/Maximo101/sungrow_ems/actions/workflows/validate.yml)
 ![Read-only by default](https://img.shields.io/badge/Modbus-read--only%20by%20default-blue)
 
 A **100 % local** Home Assistant integration for Sungrow hybrid inverters and the Sungrow **iHomeManager** (iHM), over Modbus TCP. It gives you fast telemetry and ready-made energy tracking, plus a small set of opt-in controls, with no iSolarCloud account, no cloud polling, no YAML and built-in dashboard cards.
@@ -16,7 +16,7 @@ A **100 % local** Home Assistant integration for Sungrow hybrid inverters and th
 </p>
 
 > [!WARNING]
-> **Beta / pre-release.** See [Tested hardware](docs/TESTED_HARDWARE.md) for verified models and firmware. Reports from other models are very welcome.
+> **Work in progress and active testing.** See [Tested hardware](docs/TESTED_HARDWARE.md) for verified models and firmware. Reports from other models are very welcome.
 
 ## What's new - Latest
 
@@ -185,13 +185,13 @@ Sungrow EMS is added as a custom repository.
 **Home Assistant 2026.11 or newer (Marketplace, built in):**
 1. Go to **Settings → Marketplace**, open the menu (⋮) and choose **Add from link** / **Custom repositories**.
 2. Add `https://github.com/Maximo101/sungrow_ems` with category **Integration**.
-3. Find **Sungrow EMS** in the Marketplace and download it. Pre-releases are listed when you enable **Show beta versions** on the integration's page.
+3. Find **Sungrow EMS** in the Marketplace and download it.
 4. Restart Home Assistant.
 
 **Home Assistant 2026.10 (HACS):**
 1. Open **HACS**, open the menu (⋮) and choose **Custom repositories**.
 2. Add `https://github.com/Maximo101/sungrow_ems` with category **Integration**.
-3. Find **Sungrow EMS** in HACS and download it. Pre-releases are listed when you enable **Show beta versions** on the integration's page in HACS.
+3. Find **Sungrow EMS** in HACS and download it.
 4. Restart Home Assistant.
 
 <p align="center">
