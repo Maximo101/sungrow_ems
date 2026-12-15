@@ -195,3 +195,25 @@ async def test_free_energy_options_flow(hass: HomeAssistant) -> None:
     assert done["data"][CONF_FREE_ENERGY_START] == "11:00:00"
     assert done["data"][CONF_FREE_ENERGY_END] == "14:00:00"
     assert done["data"][CONF_FREE_ENERGY_CAP] == 48.5
+
+
+async def test_free_energy_disabled_anchor_still_marks_tracker_ready(
+    hass: HomeAssistant,
+) -> None:
+    """Disabling Free energy used must not leave Free energy remaining unavailable."""
+    entry = _fe_entry(cap=10.0)
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+
+    reg = er.async_get(hass)
+    reg.async_update_entity(USED_ID, disabled_by=er.RegistryEntryDisabler.USER)
+    await hass.config_entries.async_reload(entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert entry.runtime_data.free_energy is not None
+    assert entry.runtime_data.free_energy.is_ready is True
+    rem = hass.states.get(REM_ID)
+    assert rem is not None
+    assert rem.state != STATE_UNAVAILABLE
+    assert float(rem.state) == 10.0

@@ -3,8 +3,9 @@
 * Off-grid (backup) mode: inverter running state 13000 == 0x1000 exactly.
   (The old ``& 4096`` test also matched standby, shutdown, fault and warn
   states 0x1200-0x1900, 0x5500, 0x9100.)
-* EV charger fault: iHM charger status 8552 outside the documented codes
-  1, 2, 3, 6 (seen in the field: 8, 9 and 10).
+* EV charger fault: iHM charger status 8552 outside the normal codes
+  1-6 (1 Idle, 2 Standby, 3 Charging, 4 Paused by charger, 5 Paused by
+  vehicle, 6 Charging completed; fault codes seen in the field: 8, 9 and 10).
 * Inverter fault: any bit set in the inverter's fault registers (13052-13067,
   13072-13077). Alarm-only registers are reported as attributes.
 * Connection (one per device): on while the device is being polled

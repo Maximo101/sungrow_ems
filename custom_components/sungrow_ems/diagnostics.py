@@ -11,6 +11,8 @@ from homeassistant.helpers.device_registry import DeviceEntry
 from .const import (
     CONF_IHM_HOST,
     CONF_INVERTER_HOST,
+    CONF_PLANNER_FORECAST_TODAY,
+    CONF_PLANNER_FORECAST_TOMORROW,
     CONF_PVOUTPUT_API_KEY,
     CONF_PVOUTPUT_SYSTEM_ID,
     DOMAIN,
@@ -26,6 +28,8 @@ TO_REDACT = {
     "mb_serial_number",
     CONF_PVOUTPUT_API_KEY,
     CONF_PVOUTPUT_SYSTEM_ID,
+    CONF_PLANNER_FORECAST_TODAY,
+    CONF_PLANNER_FORECAST_TOMORROW,
     "extended_entities",
     "payload",
     "pvoutput_v7",

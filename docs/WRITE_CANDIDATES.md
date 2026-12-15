@@ -15,7 +15,7 @@ Behind an iHomeManager the iHM owns the inverter (13050 reads 3, External EMS). 
 | 3 | **Max charge / discharge power** | inverter 33047, 33048 | U16 ×0.01 kW | Medium (slow grid charging, battery care) | Low–medium: EEPROM; interplay with iHM 8151/8153 unknown | Documented | Documented | Add with a low daily budget (≤ 12) after checking that the iHM respects it. Bounds: 0…BDC rated power (5628) |
 | 4 | **PV power limitation** | inverter 13018 | U16 0xAA limit / 0x55 allow | Medium (curtail PV at negative prices) | Low | **Not supported** | **SH-T only** | Add for SH-T only (`profiles.py` write gate by family). Test what "limit" means (to load? to zero?) before exposing |
 | 5 | **Min / Max SoC** | inverter 13059, 13058 | U16 ×0.1 %; Min 0–50, Max 50–100 | Medium (battery care, seasonal) | Medium: EEPROM; usable-energy maths and the reserve depend on them | Documented | Documented | Add with cross-checks: Min ≤ reserve ≤ Max, and a daily budget of a few writes |
-| 6 | **Forced-charging schedule** | inverter 33208–33219 (use **Table 4** numbering; Table 9 is shifted by one row) | U16 each: enable 0xAA/0x55, days 0/1, h/m, target SoC % | Medium (a fixed cheap-tariff charge window could live in HA) | Medium: 12 registers; may be ignored while the iHM runs External EMS; can clash with the app's time plan | Documented | Documented | Readback first. Write only after a test shows it acts behind the iHM |
+| 6 | **Forced-charging schedule** | inverter 33208–33219 (use **Table 4** numbering; Table 9 is shifted by one row) | U16 each: enable 0xAA/0x55, days 0/1, h/m, target SoC % | Medium (a fixed cheap-tariff charge window could live in HA) | Medium: 12 registers; may be ignored while the iHM runs External EMS; can clash with the app's time plan | Documented | Documented | Readback implemented (v0.2.1). Write only after a test shows it acts behind the iHM |
 | 7 | **Active power limit** (AC port) | iHM 8051/8052 · inverter 13089/13090 | 0xAA/0x55; U16 ×0.1 %, 0–1000 | Low–medium | Medium: 0 % stops output | Documented | Documented | Later, same guard as #2 |
 | 8 | **AC22 phase mode (1P/3P)** | AC22 HR 21204 (setpoint), IR 21270 (actual) | U16 code (community map) | Medium on SH20T (PV-surplus charging from 1.4 kW) | Medium: unverified; the iHM may override it | n/a | Useful | Read 21270 and 21204 for a week first; add as unverified |
 | 9 | **AC22 enable / start-stop** | AC22 HR 21211, 21212 | U16 code (community map) | Medium | Medium: unverified; iHM interaction | — | — | Only after #8 and a confirmed unit ID |
@@ -38,7 +38,7 @@ Behind an iHomeManager the iHM owns the inverter (13050 reads 3, External EMS). 
 | 13039 battery capacity | supported | not listed | Not published on SH-T; capacity from iHM 8147 |
 | 13021 / 13022 battery current / power | S16 (RS remark) | U16 per table | Sign handling may differ; 5214 / 5631 stay primary |
 | 13200–13207 channel 2 meter | not supported | supported | Readback candidate |
-| 13250–13294 firmware strings | "not supported" (the reference SH10RS answers anyway) | supported | Readback candidate |
+| 13250–13294 firmware strings | "not supported" (the reference SH10RS answers anyway) | supported | Readback implemented (v0.2.1) |
 | 33208–33219 forced-charging schedule | supported | supported | Same registers on both |
 
 ## Before any of these on the new inverter

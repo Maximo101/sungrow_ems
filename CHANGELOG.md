@@ -1,5 +1,17 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+- **Fixed `energy` / `measurement` Home Assistant sensor warning.** Switched *Free energy remaining*, *Predicted overnight load* and *Exportable battery surplus* to `SensorDeviceClass.ENERGY_STORAGE` (valid with `measurement` state class), eliminating the Home Assistant startup warning.
+- **Reduced Recorder database churn on Overnight Planner sensors.** Excluded volatile and repeated metadata attributes (such as `hours_to_refill`, `next_refill_time` and forecast/calibration details) from the Recorder on planner sensors while keeping them live for dashboards and cards.
+- **Disabled anchor guard for Free-energy tracker.** Disabling *Free energy used* no longer leaves *Free energy remaining* permanently unavailable.
+- **Overnight Planner state flush on unload/shutdown.** Persists the latest hourly profile and solar calibration state when the entry unloads or Home Assistant stops.
+- **Diagnostics redaction.** Redacts `planner_forecast_today` and `planner_forecast_tomorrow` entity IDs in diagnostics downloads.
+
+### Documentation
+- Synced `README.md`, `docs/TESTED_HARDWARE.md`, `docs/ENTITIES_MAP.md`, `docs/ARCHITECTURE.md` and `docs/WRITE_CANDIDATES.md` to v0.2.4 (added the Overnight Planner option to README, updated entity/derived counts, refreshed architecture diagrams/state tables for v0.2.1–v0.2.4, and cleared stale "Next release" / "planned" notes).
+
 ## 0.2.4
 
 ### Added

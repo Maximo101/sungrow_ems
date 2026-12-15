@@ -113,6 +113,13 @@ async def async_setup_entry(
 
     if runtime.free_energy is not None:
         fe_coord = runtime.ihm or runtime.inverter
+        registry = er.async_get(hass)
+        fe_anchor_id = registry.async_get_entity_id(
+            "sensor", DOMAIN, make_unique_id(entry, FREE_ENERGY_USED_KEY)
+        )
+        fe_anchor_reg = registry.async_get(fe_anchor_id) if fe_anchor_id else None
+        if fe_anchor_reg is not None and fe_anchor_reg.disabled:
+            runtime.free_energy.restore(used_kwh=None, last_source=None, period=None)
         entities.append(FreeEnergyUsedSensor(fe_coord, runtime.free_energy))
         entities.append(FreeEnergyRemainingSensor(fe_coord, runtime.free_energy))
     else:
@@ -588,7 +595,7 @@ class FreeEnergyUsedSensor(SungrowNamedEntity, RestoreSensor):
 class FreeEnergyRemainingSensor(SungrowNamedEntity, SensorEntity):
     """Remaining kWh before the configured free-energy daily cap is reached."""
 
-    _attr_device_class = SensorDeviceClass.ENERGY
+    _attr_device_class = SensorDeviceClass.ENERGY_STORAGE
     _attr_state_class = SensorStateClass.MEASUREMENT
     _attr_native_unit_of_measurement = UnitOfEnergy.KILO_WATT_HOUR
     _attr_suggested_display_precision = 2
@@ -1021,6 +1028,22 @@ class _PlannerSensorBase(SungrowNamedEntity, SensorEntity):
 
     _attr_should_poll = False
     _attr_state_class = SensorStateClass.MEASUREMENT
+    _unrecorded_attributes = frozenset(
+        {
+            "hours_to_refill",
+            "next_refill_time",
+            "learned_hours",
+            "learned_days",
+            "weekend_split",
+            "safety_buffer_soc",
+            "usable_capacity_kwh",
+            "forecast_today_kwh",
+            "forecast_tomorrow_kwh",
+            "calibration_enabled",
+            "calibration_ratio",
+            "calibration_samples",
+        }
+    )
 
     def __init__(
         self,
@@ -1046,7 +1069,7 @@ class _PlannerSensorBase(SungrowNamedEntity, SensorEntity):
 class PlannerPredictedOvernightLoadSensor(_PlannerSensorBase):
     """Expected household consumption (kWh) from now until the next refill."""
 
-    _attr_device_class = SensorDeviceClass.ENERGY
+    _attr_device_class = SensorDeviceClass.ENERGY_STORAGE
     _attr_native_unit_of_measurement = UnitOfEnergy.KILO_WATT_HOUR
     _attr_suggested_display_precision = 2
     _attr_icon = "mdi:home-lightning-bolt-outline"
@@ -1118,7 +1141,7 @@ class PlannerRequiredOvernightSocSensor(_PlannerSensorBase):
 class PlannerExportableSurplusKwhSensor(_PlannerSensorBase):
     """Usable battery energy (kWh) safely above Required overnight SoC."""
 
-    _attr_device_class = SensorDeviceClass.ENERGY
+    _attr_device_class = SensorDeviceClass.ENERGY_STORAGE
     _attr_native_unit_of_measurement = UnitOfEnergy.KILO_WATT_HOUR
     _attr_suggested_display_precision = 2
     _attr_icon = "mdi:battery-arrow-up"

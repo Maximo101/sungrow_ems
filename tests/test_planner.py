@@ -348,8 +348,10 @@ async def test_planner_live_learning_ev_exclusion_and_persistence(
     assert planner.profile.weekday_counts[19] == 2
     assert planner.profile.weekday[19] == pytest.approx(1.2, abs=0.05)
 
-    # Persist and reload the config entry: learned hour 19 must survive restart.
-    await planner.async_save()
+    # Reloading flushes planner state on unload without a manual save: learned
+    # hour 19 and calibrator state must survive restart.
+    planner.calibrator.ratio = 0.85
+    planner.calibrator.samples = 3
     assert await hass.config_entries.async_reload(entry.entry_id)
     await hass.async_block_till_done()
 
@@ -357,6 +359,8 @@ async def test_planner_live_learning_ev_exclusion_and_persistence(
     assert reloaded is not None
     assert reloaded.profile.weekday_counts[19] == 2
     assert reloaded.profile.weekday[19] == pytest.approx(1.2, abs=0.05)
+    assert reloaded.calibrator.ratio == pytest.approx(0.85, abs=1e-3)
+    assert reloaded.calibrator.samples == 3
 
     await hass.config_entries.async_unload(entry.entry_id)
     await hass.async_block_till_done()
@@ -454,7 +458,12 @@ async def test_device_diagnostics_separates_inverter_and_ihm(
     hass: HomeAssistant,
 ) -> None:
     """Inverter and iHM device diagnostics return distinct, redacted per-device payloads."""
-    entry = _planner_entry()
+    entry = _planner_entry(
+        **{
+            CONF_PLANNER_FORECAST_TODAY: "sensor.private_solcast_today",
+            CONF_PLANNER_FORECAST_TOMORROW: "sensor.private_solcast_tomorrow",
+        }
+    )
     entry.add_to_hass(hass)
     assert await hass.config_entries.async_setup(entry.entry_id)
     await hass.async_block_till_done()
@@ -474,15 +483,21 @@ async def test_device_diagnostics_separates_inverter_and_ihm(
     assert "derived" in inv_diag
     assert "planner" not in inv_diag
     assert inv_diag["entry"]["unique_id"] == "**REDACTED**"
+    assert inv_diag["entry"]["options"][CONF_PLANNER_FORECAST_TODAY] == "**REDACTED**"
+    assert (
+        inv_diag["entry"]["options"][CONF_PLANNER_FORECAST_TOMORROW] == "**REDACTED**"
+    )
 
     assert ihm_diag["device"]["role"] == "ihm"
     assert ihm_diag["coordinator"]["device"] == "ihm"
     assert ihm_diag["planner"] is not None
     assert "derived" not in ihm_diag
+    assert ihm_diag["entry"]["options"][CONF_PLANNER_FORECAST_TODAY] == "**REDACTED**"
 
     assert "inverter" in entry_diag["coordinators"]
     assert "ihm" in entry_diag["coordinators"]
     assert entry_diag["planner"] is not None
+    assert entry_diag["entry"]["options"][CONF_PLANNER_FORECAST_TODAY] == "**REDACTED**"
 
     await hass.config_entries.async_unload(entry.entry_id)
     await hass.async_block_till_done()

@@ -1,6 +1,6 @@
-# Sungrow EMS — entity and register map (v0.2.2)
+# Sungrow EMS — entity and register map (v0.2.4)
 
-Every entity the integration creates, with the register (or formula) behind it. Updated for **v0.2.2** (added optional Free-energy window tracker: *Free energy active*, *Free energy used*, *Free energy remaining*).
+Every entity the integration creates, with the register (or formula) behind it. Updated for **v0.2.4** (added optional Battery & overnight load planner, Electricity pricing & cost tracker, Free-energy window tracker, extended firmware strings and forced-charging schedule readback).
 
 Supersedes the v0.1.10 map. What changed in 0.2.0:
 - **Daily consumption** is now the AC energy balance `PV + import − export − 13040 + 13026` (no efficiency factor). The v0.1.10 formula subtracted only PV charging (13012) and multiplied discharge by 0.85.
@@ -22,6 +22,10 @@ Supersedes the v0.1.10 map. What changed in 0.2.0:
 152 = 132 inverter register sensors + 1 poll + 16 derived (the 10 iHM-only ones are skipped) + 2 binary (no EV charger fault) + 1 connection.
 
 With **Enable free-energy window tracker** on, add 3 read-only entities on the iHM device (inverter device without an iHM): *Free energy active* (`binary_sensor`), *Free energy used* (`sensor`, kWh daily total), and *Free energy remaining* (`sensor`, kWh). Turning it off removes them from the registry again.
+
+With **Enable electricity pricing & cost tracker** on, add 8 read-only sensors on the iHM device (inverter device without an iHM): *Current electricity price*, *Current feed-in tariff*, *Daily import cost*, *Daily export credit*, *Daily net cost*, *Yesterday net cost*, *Total electricity cost* and *Total export credit*. Turning it off removes them from the registry again.
+
+With **Enable battery & overnight load planner** on, add 5 read-only sensors on the iHM device (inverter device without an iHM): *Predicted overnight load*, *Required overnight SoC*, *Exportable battery surplus*, *Exportable surplus SoC* and *Estimated sunrise SoC*. Turning it off removes them from the registry again.
 
 With **Enable control** on, add: *Backup reserve* (number) and *Force charge state* (sensor); with an iHM also *Energy management mode* and *EV charger mode* (selects); with an AC22 unit set also *EV charge current* (number). That is +4 on the reference site (+5 with an AC22 unit). Turning control off removes them from the registry again.
 
@@ -266,7 +270,7 @@ Generated from `registers.BLOCKS`. Every register belongs to exactly one block (
 | `ihm_active_power_limitation` | `sensor.sungrow_ems_ihomemanager_active_power_limitation` | Active power limitation | — | off ·diag | HR 8051 U16 | `ihm_settings` (60 s) | iHM V1.0.2 |
 | `ihm_active_power_limit_ratio` | `sensor.sungrow_ems_ihomemanager_active_power_limit_ratio` | Active power limit ratio | % | off ·diag | HR 8052 U16 ×0.1 | `ihm_settings` (60 s) | iHM V1.0.2 |
 
-## Derived sensors (24, `derived.py`)
+## Derived sensors (26, `derived.py`)
 
 Computed by `DerivedEngine` on every update of either coordinator and at local midnight. The 10 marked **iHM only** (`requires_ihm=True`) are not created without an iHM. A derived sensor is unavailable when any input is missing; inputs are never treated as 0. All are enabled by default. Option names refer to `const.py` (`CONF_*`).
 
@@ -411,7 +415,7 @@ All families from protocol Table 10, as `profile_for()` builds them:
 
 Phases come from the family (IR 5002 is not used). Every known family gets the same inverter write targets (13100, 13050–13052); 13050–13052 are only used by the `inverter_compulsory` forced charge, which is refused when an iHM is configured.
 
-*(Next release)* The profile follows IR 5000 while Home Assistant runs. When the model changes (inverter swapped on the same address), the last values of skipped blocks and unsupported keys are cleared once, so those sensors show unavailable instead of the old inverter's readings (`SungrowEmsCoordinator._apply_profile`).
+The profile follows IR 5000 while Home Assistant runs. When the model changes (inverter swapped on the same address), the last values of skipped blocks and unsupported keys are cleared once, so those sensors show unavailable instead of the old inverter's readings (`SungrowEmsCoordinator._apply_profile`).
 
 ## Field quirks recorded in the code
 
@@ -428,7 +432,7 @@ Phases come from the family (IR 5002 is not used). Every known family gets the s
 | IR 5214 | Sign used: + discharge, − charge (note says confirm against 13001 bits) | register note |
 | IR 5628 | Reads 0 on the reference SH10RS (valid but useless); only bounds `inverter_compulsory` | — |
 | HR 13088, 13089, 13090, 33042 | Invalid on every read on the reference SH10RS (`invalid_streak` 528 over ~44 h). Candidates for the SH_RS profile's `unsupported_keys` | planned |
-| iHM HR 8052 | Fails validation every 60 s while active power limitation (8051) is off; harmless | planned |
+| iHM HR 8052 | Fails validation while active power limitation (8051) is off (`0x55` or `0` on P023); ignored by `coordinator.py` whenever `8051 != 0xAA` | `coordinator.py` |
 | iHM IR 8557 | Meter voltage C mirrors A (and B reads 0.1) on a single-phase site | — |
 
 ## Not read (protocol V1.1.17)
@@ -438,11 +442,9 @@ Phases come from the family (IR 5002 is not used). Every known family gets the s
 | IR 4950–4951 | Protocol No.: *Reserved* since V1.1.7. Entity `mb_protocol_number` removed in 0.1.9 (`derived.REMOVED_KEYS` deletes it from the registry) |
 | IR 5117–5133 | MPPT 5–10: SH50~125CX only |
 | IR 13200–13207 | Channel 2 meter: not supported on SH3.0-10RS; supported on SH-T (readback candidate) |
-| IR 13250–13294 | Firmware info: the PDF says not supported on SH3.0-10RS, but the reference SH10RS answers 13250/13265. Planned |
-| IR 10741–10749 (unit 2) | Battery pack via WiNet-S. Planned, blocked until unit 2 is confirmed as the battery |
-| IR 21216–21322 (AC22 unit) | AC22E device. Planned, blocked until the unit ID is known (only 21203 / 21263 are used, by control) |
+| IR 10741–10749 (unit 2) | Battery pack via WiNet-S. Planned |
+| IR 21216–21322 (AC22 unit) | AC22E device. Planned (only 21203 / 21263 are used, by control) |
 | HR 13001 | DO configuration: not supported on SH3.0-10RS; supported on SH-T |
 | HR 13017 | Forced startup under low SoC: a one-shot command; nothing useful to read |
 | HR 13018 | PV power limitation: SH-T series only |
 | HR 13002–13016, 33274 | Load control: needs the DO port |
-| HR 33208–33219 | Forced charging schedule: not read yet (planned). Use the Table 4 numbering; Table 9 in §3.5 is shifted by one row |

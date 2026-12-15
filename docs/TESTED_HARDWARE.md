@@ -1,6 +1,6 @@
 # Tested hardware
 
-Sungrow EMS has been tested live on Home Assistant **2026.12.1** against the following reference hardware:
+Sungrow EMS has been tested live on Home Assistant **2026.12.2** against the following reference hardware:
 
 | Component | Model / firmware | Connection |
 |---|---|---|

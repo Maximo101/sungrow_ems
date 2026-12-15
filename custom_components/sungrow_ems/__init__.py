@@ -328,6 +328,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: SungrowEmsConfigEntry) -
     hubs: list[SungrowModbusHub] = [inverter_hub]
 
     controllers: list[SungrowController] = []
+    planners: list[BatteryPlanner] = []
 
     async def _async_close() -> None:
         # One callback, in order: on-unload callbacks run as concurrent tasks,
@@ -337,6 +338,11 @@ async def async_setup_entry(hass: HomeAssistant, entry: SungrowEmsConfigEntry) -
                 await controller.async_shutdown()
             except Exception:
                 _LOGGER.exception("Could not end the forced charge on unload")
+        for planner in planners:
+            try:
+                await planner.async_save()
+            except Exception:
+                _LOGGER.debug("Could not save planner state on unload", exc_info=True)
         await _async_close_hubs(hubs)
 
     # Runs on unload AND when setup fails at any later step, so the sockets
@@ -439,6 +445,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: SungrowEmsConfigEntry) -
         )
         await runtime.planner.async_load()
         entry.async_on_unload(runtime.planner.async_start())
+        planners.append(runtime.planner)
 
     if get_option(entry, CONF_PVOUTPUT_ENABLED, False):
         # Optional cloud upload. It only reads the snapshots above; a PVOutput
@@ -493,6 +500,11 @@ async def async_setup_entry(hass: HomeAssistant, entry: SungrowEmsConfigEntry) -
                 await runtime.controller.async_shutdown()
             except Exception:
                 _LOGGER.exception("Could not end the forced charge on shutdown")
+        if runtime.planner is not None:
+            try:
+                await runtime.planner.async_save()
+            except Exception:
+                _LOGGER.debug("Could not save planner state on shutdown", exc_info=True)
         await _async_close_hubs(hubs)
 
     entry.async_on_unload(

@@ -9,7 +9,7 @@
 ![Status: Beta](https://img.shields.io/badge/status-beta-yellow)
 ![Read-only by default](https://img.shields.io/badge/Modbus-read--only%20by%20default-blue)
 
-A **100 % local** Home Assistant integration for Sungrow hybrid inverters and the Sungrow **iHomeManager** (iHM), over Modbus TCP. It gives you fast telemetry and ready-made energy tracking, plus a small set of opt-in controls, with no iSolarCloud account, no cloud polling, no YAML and now includes built in dashboard cards!
+A **100 % local** Home Assistant integration for Sungrow hybrid inverters and the Sungrow **iHomeManager** (iHM), over Modbus TCP. It gives you fast telemetry and ready-made energy tracking, plus a small set of opt-in controls, with no iSolarCloud account, no cloud polling, no YAML and built-in dashboard cards.
 
 <p align="center">
   <img src="https://raw.githubusercontent.com/Maximo101/sungrow_ems/main/docs/card3.png" alt="Sungrow EMS Live Power Flow, Energy Bar Chart and Electricity Cost cards">
@@ -221,7 +221,7 @@ Sungrow EMS is added as a custom repository.
 
 **Give both devices a fixed IP address (a DHCP reservation in your router).**
 
-The integration reads the inverter serial number during setup and uses it as the entry's unique ID, so the same inverter can't be added twice. Hosts and ports can be changed later with **Reconfigure**. *(Next release)* If you replace the inverter, Reconfigure asks you to confirm the new serial number and keeps all entities and their history.
+The integration reads the inverter serial number during setup and uses it as the entry's unique ID, so the same inverter can't be added twice. Hosts and ports can be changed later with **Reconfigure**. If you replace the inverter, Reconfigure asks you to confirm the new serial number and keeps all entities and their history.
 
 <p align="center">
   <img src="https://raw.githubusercontent.com/Maximo101/sungrow_ems/main/custom_components/sungrow_ems/brand/ha1.png" alt="Sungrow EMS">
@@ -245,6 +245,7 @@ The integration reads the inverter serial number during setup and uses it as the
 | Spike filter: readings to re-baseline | 3 | 2–30 consistent readings needed to accept a new baseline |
 | Enable free-energy window tracker | off | Track grid import inside a daily free-energy or capped off-peak window (start, end, optional daily kWh cap) |
 | Enable electricity pricing & cost tracker | off | Configure import tariffs (supply charge, default/shoulder, peak, off-peak, capped special/free) and feed-in tariffs in Home Assistant's currency |
+| Enable battery & overnight load planner | off | Learn hourly house load (excluding EV charging), optionally link external solar forecast entities with local self-calibration, and calculate required overnight SoC, exportable battery surplus and estimated sunrise SoC |
 | Enable control (advanced) | off | See [Control](#control-opt-in-advanced). Turning it on opens a second page with the three settings below |
 | Allow unverified writes | off | AC22 charge current and the EV charger's Time plan |
 | AC22 unit ID behind the WiNet-S | 0 (off) | 0–247, from the WiNet-S web device list |
@@ -326,7 +327,7 @@ Or go to **Settings → Automations & scenes → Blueprints → Import blueprint
 - **iHM 8049 / 8050** (charger enable / grid draw) read "Disable" in nearly every charger mode tested (8049 read "Enable" once); their meaning on current firmware is still unclear.
 - The iHM export-limit registers (8028 / 8031) are a separate Modbus limitation layer and don't reflect the export limit set in the iSolarCloud app. Their sensors are disabled by default.
 - **Grid state (13030)** is a reserved register in the current inverter protocol and reads "Not reported" on current firmware; it is disabled by default. Use *Off-grid (backup) mode* instead.
-- Three-phase models (SHxxRT, SHxxT) are untested. The model profile already skips registers they don't have (for example MPPT 4 on an SH20T) and enables the phase B/C sensors once when a three-phase inverter is detected.
+- Three-phase telemetry has been tested live on an **SH20T** (see [Tested hardware](docs/TESTED_HARDWARE.md)); other three-phase models (SHxxRT, other SHxxT sizes) and opt-in write controls on three-phase hardware are not yet fully verified. The model profile skips registers they don't have (for example MPPT 4 on an SH20T) and enables the inverter phase B/C sensors once when a three-phase inverter is detected.
 
 ## Troubleshooting
 
