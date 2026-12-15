@@ -4,7 +4,7 @@ PVOutput donation status."""
 
 from __future__ import annotations
 
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from datetime import datetime
 from typing import Any
 
@@ -37,6 +37,18 @@ from .free_energy import (
     FREE_ENERGY_REMAINING_KEY,
     FREE_ENERGY_USED_KEY,
     FreeEnergyTracker,
+)
+from .pricing import (
+    PRICING_CURRENT_FIT_KEY,
+    PRICING_CURRENT_IMPORT_PRICE_KEY,
+    PRICING_DAILY_EXPORT_CREDIT_KEY,
+    PRICING_DAILY_IMPORT_COST_KEY,
+    PRICING_DAILY_NET_COST_KEY,
+    PRICING_SENSOR_KEYS,
+    PRICING_TOTAL_ELECTRICITY_COST_KEY,
+    PRICING_TOTAL_EXPORT_CREDIT_KEY,
+    PRICING_YESTERDAY_NET_COST_KEY,
+    PricingTracker,
 )
 from .profiles import THREE_PHASE_KEYS
 from .pvoutput import PVOutputUploader
@@ -97,6 +109,48 @@ async def async_setup_entry(
     else:
         registry = er.async_get(hass)
         for key in (FREE_ENERGY_USED_KEY, FREE_ENERGY_REMAINING_KEY):
+            stale = registry.async_get_entity_id(
+                "sensor", DOMAIN, make_unique_id(entry, key)
+            )
+            if stale is not None:
+                registry.async_remove(stale)
+
+    if runtime.pricing is not None:
+        pr_coord = runtime.ihm or runtime.inverter
+        registry = er.async_get(hass)
+        anchor_id = registry.async_get_entity_id(
+            "sensor", DOMAIN, make_unique_id(entry, PRICING_DAILY_IMPORT_COST_KEY)
+        )
+        anchor_reg = registry.async_get(anchor_id) if anchor_id else None
+        if anchor_reg is not None and anchor_reg.disabled:
+            runtime.pricing.restore(
+                daily_import_cost=None,
+                daily_export_credit=None,
+                yesterday_net_cost=None,
+                total_electricity_cost=None,
+                total_export_credit=None,
+                special_used_kwh=None,
+                fit_peak_used_kwh=None,
+                last_import_source=None,
+                last_export_source=None,
+                period=None,
+                supply_applied_date=None,
+            )
+        entities.extend(
+            (
+                PricingDailyImportCostSensor(pr_coord, runtime.pricing),
+                PricingDailyExportCreditSensor(pr_coord, runtime.pricing),
+                PricingCurrentImportPriceSensor(pr_coord, runtime.pricing),
+                PricingCurrentFitSensor(pr_coord, runtime.pricing),
+                PricingDailyNetCostSensor(pr_coord, runtime.pricing),
+                PricingYesterdayNetCostSensor(pr_coord, runtime.pricing),
+                PricingTotalElectricityCostSensor(pr_coord, runtime.pricing),
+                PricingTotalExportCreditSensor(pr_coord, runtime.pricing),
+            )
+        )
+    else:
+        registry = er.async_get(hass)
+        for key in PRICING_SENSOR_KEYS:
             stale = registry.async_get_entity_id(
                 "sensor", DOMAIN, make_unique_id(entry, key)
             )
@@ -542,3 +596,387 @@ class FreeEnergyRemainingSensor(SungrowNamedEntity, SensorEntity):
     async def async_added_to_hass(self) -> None:
         await super().async_added_to_hass()
         self.async_on_remove(self._tracker.add_listener(self.async_write_ha_state))
+
+
+@dataclass
+class PricingExtraStoredData(SensorExtraStoredData):
+    """Persisted state for PricingTracker so costs and caps survive restarts."""
+
+    daily_export_credit: float | None = None
+    yesterday_net_cost: float | None = None
+    total_electricity_cost: float | None = None
+    total_export_credit: float | None = None
+    special_used_kwh: float | None = None
+    fit_peak_used_kwh: float | None = None
+    last_import_source: float | None = None
+    last_export_source: float | None = None
+    period: str | None = None
+    supply_applied_date: str | None = None
+
+    def as_dict(self) -> dict[str, Any]:
+        return {
+            **super().as_dict(),
+            "daily_export_credit": self.daily_export_credit,
+            "yesterday_net_cost": self.yesterday_net_cost,
+            "total_electricity_cost": self.total_electricity_cost,
+            "total_export_credit": self.total_export_credit,
+            "special_used_kwh": self.special_used_kwh,
+            "fit_peak_used_kwh": self.fit_peak_used_kwh,
+            "last_import_source": self.last_import_source,
+            "last_export_source": self.last_export_source,
+            "period": self.period,
+            "supply_applied_date": self.supply_applied_date,
+        }
+
+
+class _PricingSensorBase(SungrowNamedEntity, RestoreSensor):
+    """Shared base for electricity pricing & cost sensors."""
+
+    _attr_should_poll = False
+
+    def __init__(
+        self,
+        coordinator: SungrowEmsCoordinator,
+        tracker: PricingTracker,
+        key: str,
+        name: str,
+    ) -> None:
+        self._tracker = tracker
+        self._attr_unique_id = make_unique_id(coordinator.config_entry, key)
+        self._attr_device_info = coordinator.device_info
+        self._set_names(coordinator.device, name)
+
+    @property
+    def available(self) -> bool:
+        return self._tracker.is_ready
+
+    async def async_added_to_hass(self) -> None:
+        await super().async_added_to_hass()
+        self.async_on_remove(self._tracker.add_listener(self.async_write_ha_state))
+
+
+class PricingCurrentImportPriceSensor(_PricingSensorBase):
+    """Live electricity import price (currency/kWh) for the HA Energy dashboard."""
+
+    _attr_state_class = SensorStateClass.MEASUREMENT
+    _attr_suggested_display_precision = 4
+    _attr_icon = "mdi:currency-usd"
+
+    def __init__(
+        self, coordinator: SungrowEmsCoordinator, tracker: PricingTracker
+    ) -> None:
+        super().__init__(
+            coordinator,
+            tracker,
+            PRICING_CURRENT_IMPORT_PRICE_KEY,
+            "Current electricity price",
+        )
+
+    @property
+    def native_unit_of_measurement(self) -> str:
+        return f"{self._tracker.currency}/kWh"
+
+    @property
+    def native_value(self) -> float | None:
+        if not self._tracker.is_ready:
+            return None
+        return self._tracker.current_import_price
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        return {
+            "tariff_period": self._tracker.current_import_period,
+            "daily_supply_charge": self._tracker.settings.daily_supply_charge,
+            "special_used_kwh": round(self._tracker.special_used_kwh, 3),
+        }
+
+
+class PricingCurrentFitSensor(_PricingSensorBase):
+    """Live feed-in tariff rate (currency/kWh) for the HA Energy dashboard."""
+
+    _attr_state_class = SensorStateClass.MEASUREMENT
+    _attr_suggested_display_precision = 4
+    _attr_icon = "mdi:solar-power"
+
+    def __init__(
+        self, coordinator: SungrowEmsCoordinator, tracker: PricingTracker
+    ) -> None:
+        super().__init__(
+            coordinator,
+            tracker,
+            PRICING_CURRENT_FIT_KEY,
+            "Current feed-in tariff",
+        )
+
+    @property
+    def native_unit_of_measurement(self) -> str:
+        return f"{self._tracker.currency}/kWh"
+
+    @property
+    def native_value(self) -> float | None:
+        if not self._tracker.is_ready:
+            return None
+        return self._tracker.current_fit_rate
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        return {
+            "tariff_period": self._tracker.current_fit_period,
+            "fit_peak_used_kwh": round(self._tracker.fit_peak_used_kwh, 3),
+        }
+
+
+class PricingDailyImportCostSensor(_PricingSensorBase):
+    """Today's electricity import cost (resets at local midnight); anchors restore."""
+
+    _attr_device_class = SensorDeviceClass.MONETARY
+    _attr_state_class = SensorStateClass.TOTAL
+    _attr_suggested_display_precision = 2
+    _attr_icon = "mdi:transmission-tower-import"
+
+    def __init__(
+        self, coordinator: SungrowEmsCoordinator, tracker: PricingTracker
+    ) -> None:
+        super().__init__(
+            coordinator,
+            tracker,
+            PRICING_DAILY_IMPORT_COST_KEY,
+            "Daily import cost",
+        )
+
+    async def async_added_to_hass(self) -> None:
+        await super().async_added_to_hass()
+        daily_import: float | None = None
+        daily_export: float | None = None
+        yesterday_net: float | None = None
+        total_cost: float | None = None
+        total_credit: float | None = None
+        special_used: float | None = None
+        fit_peak_used: float | None = None
+        last_import: float | None = None
+        last_export: float | None = None
+        period = None
+        supply_date = None
+        last_extra = await self.async_get_last_extra_data()
+        if last_extra is not None:
+            data = last_extra.as_dict()
+            sensor_data = SensorExtraStoredData.from_dict(data)
+            daily_import = (
+                _f(sensor_data.native_value) if sensor_data is not None else None
+            )
+            daily_export = _f(data.get("daily_export_credit"))
+            yesterday_net = _f(data.get("yesterday_net_cost"))
+            total_cost = _f(data.get("total_electricity_cost"))
+            total_credit = _f(data.get("total_export_credit"))
+            special_used = _f(data.get("special_used_kwh"))
+            fit_peak_used = _f(data.get("fit_peak_used_kwh"))
+            last_import = _f(data.get("last_import_source"))
+            last_export = _f(data.get("last_export_source"))
+            period = _parse_date(data.get("period"))
+            supply_date = _parse_date(data.get("supply_applied_date"))
+        self._tracker.restore(
+            daily_import_cost=daily_import,
+            daily_export_credit=daily_export,
+            yesterday_net_cost=yesterday_net,
+            total_electricity_cost=total_cost,
+            total_export_credit=total_credit,
+            special_used_kwh=special_used,
+            fit_peak_used_kwh=fit_peak_used,
+            last_import_source=last_import,
+            last_export_source=last_export,
+            period=period,
+            supply_applied_date=supply_date,
+        )
+
+    @property
+    def extra_restore_state_data(self) -> PricingExtraStoredData:
+        t = self._tracker
+        return PricingExtraStoredData(
+            native_value=self.native_value,
+            native_unit_of_measurement=self.native_unit_of_measurement,
+            daily_export_credit=round(t.daily_export_credit, 6),
+            yesterday_net_cost=round(t.yesterday_net_cost, 6)
+            if t.yesterday_net_cost is not None
+            else None,
+            total_electricity_cost=round(t.total_electricity_cost, 6),
+            total_export_credit=round(t.total_export_credit, 6),
+            special_used_kwh=round(t.special_used_kwh, 6),
+            fit_peak_used_kwh=round(t.fit_peak_used_kwh, 6),
+            last_import_source=t.last_import_source,
+            last_export_source=t.last_export_source,
+            period=t.period.isoformat() if t.period else None,
+            supply_applied_date=t.supply_applied_date.isoformat()
+            if t.supply_applied_date
+            else None,
+        )
+
+    @property
+    def native_unit_of_measurement(self) -> str:
+        return self._tracker.currency
+
+    @property
+    def last_reset(self) -> datetime:
+        return self._tracker.day_start
+
+    @property
+    def native_value(self) -> float | None:
+        if not self._tracker.is_ready:
+            return None
+        return round(self._tracker.daily_import_cost, 4)
+
+
+class PricingDailyExportCreditSensor(_PricingSensorBase):
+    """Today's electricity export credit (resets at local midnight)."""
+
+    _attr_device_class = SensorDeviceClass.MONETARY
+    _attr_state_class = SensorStateClass.TOTAL
+    _attr_suggested_display_precision = 2
+    _attr_icon = "mdi:transmission-tower-export"
+
+    def __init__(
+        self, coordinator: SungrowEmsCoordinator, tracker: PricingTracker
+    ) -> None:
+        super().__init__(
+            coordinator,
+            tracker,
+            PRICING_DAILY_EXPORT_CREDIT_KEY,
+            "Daily export credit",
+        )
+
+    @property
+    def native_unit_of_measurement(self) -> str:
+        return self._tracker.currency
+
+    @property
+    def last_reset(self) -> datetime:
+        return self._tracker.day_start
+
+    @property
+    def native_value(self) -> float | None:
+        if not self._tracker.is_ready:
+            return None
+        return round(self._tracker.daily_export_credit, 4)
+
+
+class PricingDailyNetCostSensor(_PricingSensorBase):
+    """Today's net electricity cost (supply + import - export; negative on credit days)."""
+
+    _attr_state_class = SensorStateClass.MEASUREMENT
+    _attr_suggested_display_precision = 2
+    _attr_icon = "mdi:cash-multiple"
+
+    def __init__(
+        self, coordinator: SungrowEmsCoordinator, tracker: PricingTracker
+    ) -> None:
+        super().__init__(
+            coordinator,
+            tracker,
+            PRICING_DAILY_NET_COST_KEY,
+            "Daily net cost",
+        )
+
+    @property
+    def native_unit_of_measurement(self) -> str:
+        return self._tracker.currency
+
+    @property
+    def native_value(self) -> float | None:
+        if not self._tracker.is_ready:
+            return None
+        return round(self._tracker.daily_net_cost, 2)
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        return {
+            "daily_supply_charge": round(self._tracker.settings.daily_supply_charge, 4),
+            "daily_import_cost": round(self._tracker.daily_import_cost, 2),
+            "daily_export_credit": round(self._tracker.daily_export_credit, 2),
+        }
+
+
+class PricingYesterdayNetCostSensor(_PricingSensorBase):
+    """Yesterday's final net electricity cost, captured at local midnight."""
+
+    _attr_state_class = SensorStateClass.MEASUREMENT
+    _attr_suggested_display_precision = 2
+    _attr_icon = "mdi:calendar-today"
+
+    def __init__(
+        self, coordinator: SungrowEmsCoordinator, tracker: PricingTracker
+    ) -> None:
+        super().__init__(
+            coordinator,
+            tracker,
+            PRICING_YESTERDAY_NET_COST_KEY,
+            "Yesterday net cost",
+        )
+
+    @property
+    def available(self) -> bool:
+        return self._tracker.is_ready and self._tracker.yesterday_net_cost is not None
+
+    @property
+    def native_unit_of_measurement(self) -> str:
+        return self._tracker.currency
+
+    @property
+    def native_value(self) -> float | None:
+        if not self._tracker.is_ready or self._tracker.yesterday_net_cost is None:
+            return None
+        return round(self._tracker.yesterday_net_cost, 2)
+
+
+class PricingTotalElectricityCostSensor(_PricingSensorBase):
+    """Cumulative electricity cost (daily supply + import) for long-term statistics."""
+
+    _attr_state_class = SensorStateClass.TOTAL_INCREASING
+    _attr_suggested_display_precision = 2
+    _attr_icon = "mdi:cash-minus"
+
+    def __init__(
+        self, coordinator: SungrowEmsCoordinator, tracker: PricingTracker
+    ) -> None:
+        super().__init__(
+            coordinator,
+            tracker,
+            PRICING_TOTAL_ELECTRICITY_COST_KEY,
+            "Total electricity cost",
+        )
+
+    @property
+    def native_unit_of_measurement(self) -> str:
+        return self._tracker.currency
+
+    @property
+    def native_value(self) -> float | None:
+        if not self._tracker.is_ready:
+            return None
+        return round(self._tracker.total_electricity_cost, 4)
+
+
+class PricingTotalExportCreditSensor(_PricingSensorBase):
+    """Cumulative electricity export credit for long-term statistics."""
+
+    _attr_state_class = SensorStateClass.TOTAL_INCREASING
+    _attr_suggested_display_precision = 2
+    _attr_icon = "mdi:cash-plus"
+
+    def __init__(
+        self, coordinator: SungrowEmsCoordinator, tracker: PricingTracker
+    ) -> None:
+        super().__init__(
+            coordinator,
+            tracker,
+            PRICING_TOTAL_EXPORT_CREDIT_KEY,
+            "Total export credit",
+        )
+
+    @property
+    def native_unit_of_measurement(self) -> str:
+        return self._tracker.currency
+
+    @property
+    def native_value(self) -> float | None:
+        if not self._tracker.is_ready:
+            return None
+        return round(self._tracker.total_export_credit, 4)

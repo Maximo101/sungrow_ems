@@ -1,13 +1,20 @@
 # Changelog
 
-## Unreleased
+## 0.2.3
 
 ### Added
-- **Built-in Lovelace dashboard cards (zero external dependencies).** Four self-contained cards are now served and registered automatically with Home Assistant's frontend (no HACS frontend repository or manual resource needed) and appear directly in the **Add Card** picker with a visual editor and entity auto-detection, styled with Sungrow's iSolarCloud colour palette and full light/dark theme support:
+- **Optional electricity pricing & cost tracker (read-only, off by default).** Enable under **Settings → Devices & services → Sungrow EMS → Configure** to configure flat, 2-tier, or 3-tier time-of-use import tariffs (daily supply charge, default/shoulder rate, weekday-optional peak window, off-peak window, capped special/free window) and feed-in tariffs (default FiT + capped peak FiT), automatically using Home Assistant's configured currency. Exposes eight restart-safe sensors (*Current electricity price*, *Current feed-in tariff*, *Daily import cost*, *Daily export credit*, *Daily net cost*, *Yesterday net cost*, *Total electricity cost*, and *Total export credit*) and cleans them up from the registry if disabled.
+- **Built-in Lovelace dashboard cards (zero external dependencies).** Seven self-contained cards are served and registered automatically with Home Assistant's frontend (no HACS frontend repository or manual resource needed) and appear directly in the **Add Card** picker with a visual editor and entity auto-detection, styled with Sungrow's iSolarCloud colour palette and full light/dark theme support:
+  - **Sungrow EMS: Live Power Flow** (`custom:sungrow-ems-power-flow-card`) — animated SVG power-flow diagram (Solar, Grid, Home, Battery, optional EV) with directional moving dots and integrated battery status footer (SoC, status, time to full/empty or usable energy).
+  - **Sungrow EMS: Energy Bar Chart** (`custom:sungrow-ems-energy-bar-card`) — Day / Week / Month stacked energy bars using Home Assistant's recorder statistics, with optional kWh and net cost summary pills.
+  - **Sungrow EMS: Electricity Cost** (`custom:sungrow-ems-cost-card`) — compact summary of current electricity price, feed-in tariff, net cost today (with supply charge) and yesterday's net cost.
   - **Sungrow EMS: Solar Distribution** (`custom:sungrow-ems-solar-distribution-card`) — donut chart showing today's PV split across Home, Battery and Export.
   - **Sungrow EMS: Self Sufficiency** (`custom:sungrow-ems-self-sufficiency-card`) — donut chart showing today's Self-sufficient vs Purchased percentage.
-  - **Sungrow EMS: Daily Overview** (`custom:sungrow-ems-daily-overview-card`) — two-column daily energy grid with coloured accent bars and paired Discharge/Charge and Purchase/Feed-in connectors (plus optional tariff slots).
-  - **Sungrow EMS: Energy Analysis** (`custom:sungrow-ems-energy-analysis-card`) — 00:00–24:00 SVG power chart for Solar, Home, Grid, Battery and optional EV charger / Battery SoC overlay, with interactive legend toggles and hover/touch tooltips.
+  - **Sungrow EMS: Daily Overview** (`custom:sungrow-ems-daily-overview-card`) — two-column daily energy grid with coloured accent bars, paired Discharge/Charge and Purchase/Feed-in connectors, and auto-detected electricity price / FiT slots when pricing is enabled.
+  - **Sungrow EMS: Energy Analysis** (`custom:sungrow-ems-energy-analysis-card`) — 00:00–24:00 SVG power chart for Solar, Home, Grid, Battery and optional EV charger / SoC overlay, with interactive legend toggles and hover/touch tooltips.
+
+### Changed
+- **Documentation clean-up:** streamlined `README.md` (concise *What's new*, everyday *Features*, Energy dashboard pricing guide, updated *Configuration* and *Credits*) and moved *Tested hardware* into `docs/TESTED_HARDWARE.md`.
 
 ## 0.2.2
 

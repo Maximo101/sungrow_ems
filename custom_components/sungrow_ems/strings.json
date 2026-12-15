@@ -171,6 +171,7 @@
           "spike_max_daily": "Spike filter: largest plausible daily total",
           "spike_rebaseline_count": "Spike filter: readings needed to accept a new baseline",
           "free_energy_enabled": "Enable free-energy window tracker",
+          "pricing_enabled": "Enable electricity pricing & cost tracker",
           "control_enabled": "Enable control (advanced)",
           "pvoutput_enabled": "Enable PVOutput"
         },
@@ -186,6 +187,7 @@
           "spike_max_daily": "Daily Consumption treats a daily import or export above this as corrupt and uses 0 instead. Default 200.",
           "spike_rebaseline_count": "After this many consecutive, consistent out-of-range readings the Safe meters accept the new value instead of holding the old one forever. Default 3.",
           "free_energy_enabled": "Track grid import during a daily free-energy or capped off-peak window and expose a Free energy active binary sensor plus Used and Remaining sensors. Read-only and purely local.",
+          "pricing_enabled": "Track live electricity import prices, feed-in tariffs, daily and yesterday net costs (including daily supply charge), and cumulative cost/credit totals using Home Assistant's configured currency. Read-only and purely local.",
           "control_enabled": "Off by default: the integration only reads. When on, a small set of settings can be written (Backup reserve, iHM energy management mode, EV charger mode, AC22 charge current, forced charge). Every write is range-checked, rate-limited, skipped when nothing changes and read back to confirm. The next step has the control settings.",
           "pvoutput_enabled": "Upload solar and consumption data to PVOutput.org. When on, the next steps ask for the account, schedule and values."
         }
@@ -202,6 +204,50 @@
           "free_energy_start": "Local time when the window begins.",
           "free_energy_end": "Local time when the window ends. Overnight windows (end earlier than start) are supported.",
           "free_energy_cap": "Maximum grid import (kWh) during the window before Free energy active turns off. 0 = no cap (time window only). Set slightly below your retailer's limit to leave a safety margin."
+        }
+      },
+      "pricing": {
+        "title": "Electricity pricing & cost tracker",
+        "description": "Configure your electricity import tariff and feed-in tariff using Home Assistant's currency. Leave any optional window with identical start and end times (e.g. 00:00 to 00:00) to disable it. Import precedence: Special/Free (while under cap) -> Peak -> Off-peak -> Default/Shoulder.",
+        "data": {
+          "pricing_daily_supply": "Daily supply charge",
+          "pricing_shoulder_rate": "Default / shoulder import rate",
+          "pricing_peak_start": "Peak window start",
+          "pricing_peak_end": "Peak window end",
+          "pricing_peak_rate": "Peak import rate",
+          "pricing_peak_weekdays_only": "Peak applies weekdays only",
+          "pricing_offpeak_start": "Off-peak window start",
+          "pricing_offpeak_end": "Off-peak window end",
+          "pricing_offpeak_rate": "Off-peak import rate",
+          "pricing_special_start": "Special / free window start",
+          "pricing_special_end": "Special / free window end",
+          "pricing_special_rate": "Special / free import rate",
+          "pricing_special_cap": "Special / free daily cap",
+          "pricing_fit_default": "Default feed-in tariff",
+          "pricing_fit_peak_start": "Peak feed-in window start",
+          "pricing_fit_peak_end": "Peak feed-in window end",
+          "pricing_fit_peak_rate": "Peak feed-in tariff",
+          "pricing_fit_peak_cap": "Peak feed-in daily cap"
+        },
+        "data_description": {
+          "pricing_daily_supply": "Fixed daily supply charge added once per local day to Daily net cost and Total electricity cost.",
+          "pricing_shoulder_rate": "Applies whenever no other import window matches (covers flat tariffs and split shoulder periods).",
+          "pricing_peak_start": "Local time when the peak import window starts. Leave equal to end to disable.",
+          "pricing_peak_end": "Local time when the peak import window ends. Overnight windows are supported.",
+          "pricing_peak_rate": "Import rate during the peak window.",
+          "pricing_peak_weekdays_only": "When enabled, peak rates apply Monday to Friday only; weekends fall through to off-peak or default/shoulder.",
+          "pricing_offpeak_start": "Local time when the off-peak import window starts. Leave equal to end to disable.",
+          "pricing_offpeak_end": "Local time when the off-peak import window ends. Overnight windows are supported.",
+          "pricing_offpeak_rate": "Import rate during the off-peak window.",
+          "pricing_special_start": "Local time when the special or free import window starts. Leave equal to end to disable.",
+          "pricing_special_end": "Local time when the special or free import window ends. Overnight windows are supported.",
+          "pricing_special_rate": "Import rate during the special window (e.g. 0.00 for a free-energy period).",
+          "pricing_special_cap": "Optional daily kWh limit for the special window (0 = unlimited). Once exceeded, import reverts to the Default/Shoulder rate.",
+          "pricing_fit_default": "Default export credit rate per kWh.",
+          "pricing_fit_peak_start": "Local time when the peak feed-in window starts. Leave equal to end to disable.",
+          "pricing_fit_peak_end": "Local time when the peak feed-in window ends. Overnight windows are supported.",
+          "pricing_fit_peak_rate": "Export credit rate during the peak feed-in window.",
+          "pricing_fit_peak_cap": "Optional daily kWh limit for the peak feed-in window (0 = unlimited). Once exceeded, export reverts to the Default feed-in tariff."
         }
       },
       "control": {

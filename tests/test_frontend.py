@@ -52,7 +52,7 @@ async def test_frontend_registers_static_path_and_extra_js_once(
 
 
 def test_cards_bundle_defines_all_cards_and_valid_entity_ids() -> None:
-    """The JS bundle exists, registers all four cards, and references real entities."""
+    """The JS bundle exists, registers all seven cards, and references real entities."""
     assert frontend.CARDS_FILE.is_file()
     source = frontend.CARDS_FILE.read_text(encoding="utf-8")
 
@@ -61,6 +61,9 @@ def test_cards_bundle_defines_all_cards_and_valid_entity_ids() -> None:
         "sungrow-ems-self-sufficiency-card",
         "sungrow-ems-daily-overview-card",
         "sungrow-ems-energy-analysis-card",
+        "sungrow-ems-power-flow-card",
+        "sungrow-ems-energy-bar-card",
+        "sungrow-ems-cost-card",
     )
     for card_type in expected_cards:
         assert f'type: "{card_type}"' in source

@@ -265,3 +265,54 @@ DEFAULT_FREE_ENERGY_START: Final = "11:00:00"
 DEFAULT_FREE_ENERGY_END: Final = "14:00:00"
 DEFAULT_FREE_ENERGY_CAP: Final = 0.0  # 0 = no cap (time window only)
 MAX_FREE_ENERGY_CAP: Final = 500.0
+
+# ---------------------------------------------------------------------------
+# Electricity pricing & cost tracker (optional, off by default).
+# Stored in entry.options. Purely local & read-only.
+# ---------------------------------------------------------------------------
+CONF_PRICING_ENABLED: Final = "pricing_enabled"
+CONF_PRICING_DAILY_SUPPLY: Final = "pricing_daily_supply"
+CONF_PRICING_SHOULDER_RATE: Final = "pricing_shoulder_rate"
+
+CONF_PRICING_PEAK_START: Final = "pricing_peak_start"
+CONF_PRICING_PEAK_END: Final = "pricing_peak_end"
+CONF_PRICING_PEAK_RATE: Final = "pricing_peak_rate"
+CONF_PRICING_PEAK_WEEKDAYS_ONLY: Final = "pricing_peak_weekdays_only"
+
+CONF_PRICING_OFFPEAK_START: Final = "pricing_offpeak_start"
+CONF_PRICING_OFFPEAK_END: Final = "pricing_offpeak_end"
+CONF_PRICING_OFFPEAK_RATE: Final = "pricing_offpeak_rate"
+
+CONF_PRICING_SPECIAL_START: Final = "pricing_special_start"
+CONF_PRICING_SPECIAL_END: Final = "pricing_special_end"
+CONF_PRICING_SPECIAL_RATE: Final = "pricing_special_rate"
+CONF_PRICING_SPECIAL_CAP: Final = "pricing_special_cap"
+
+CONF_PRICING_FIT_DEFAULT: Final = "pricing_fit_default"
+CONF_PRICING_FIT_PEAK_START: Final = "pricing_fit_peak_start"
+CONF_PRICING_FIT_PEAK_END: Final = "pricing_fit_peak_end"
+CONF_PRICING_FIT_PEAK_RATE: Final = "pricing_fit_peak_rate"
+CONF_PRICING_FIT_PEAK_CAP: Final = "pricing_fit_peak_cap"
+
+DEFAULT_PRICING_DAILY_SUPPLY: Final = 0.0
+DEFAULT_PRICING_SHOULDER_RATE: Final = 0.30
+DEFAULT_PRICING_PEAK_START: Final = "00:00:00"
+DEFAULT_PRICING_PEAK_END: Final = "00:00:00"
+DEFAULT_PRICING_PEAK_RATE: Final = 0.0
+DEFAULT_PRICING_PEAK_WEEKDAYS_ONLY: Final = False
+DEFAULT_PRICING_OFFPEAK_START: Final = "00:00:00"
+DEFAULT_PRICING_OFFPEAK_END: Final = "00:00:00"
+DEFAULT_PRICING_OFFPEAK_RATE: Final = 0.0
+DEFAULT_PRICING_SPECIAL_START: Final = "00:00:00"
+DEFAULT_PRICING_SPECIAL_END: Final = "00:00:00"
+DEFAULT_PRICING_SPECIAL_RATE: Final = 0.0
+DEFAULT_PRICING_SPECIAL_CAP: Final = 0.0
+DEFAULT_PRICING_FIT_DEFAULT: Final = 0.05
+DEFAULT_PRICING_FIT_PEAK_START: Final = "00:00:00"
+DEFAULT_PRICING_FIT_PEAK_END: Final = "00:00:00"
+DEFAULT_PRICING_FIT_PEAK_RATE: Final = 0.0
+DEFAULT_PRICING_FIT_PEAK_CAP: Final = 0.0
+
+MAX_PRICING_RATE: Final = 50.0
+MAX_PRICING_DAILY_SUPPLY: Final = 100.0
+MAX_PRICING_CAP: Final = 500.0

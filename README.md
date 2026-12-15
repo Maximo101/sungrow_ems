@@ -12,45 +12,14 @@
 A **100 % local** Home Assistant integration for Sungrow hybrid inverters and the Sungrow **iHomeManager** (iHM), over Modbus TCP. It gives you fast telemetry and ready-made energy tracking, plus a small set of opt-in controls, with no iSolarCloud account, no cloud polling and no YAML.
 
 > [!WARNING]
-> **Beta / pre-release.** Tested on one system so far (see [Tested hardware](#tested-hardware)). Please report what works and what doesn't on yours.
+> **Beta / pre-release.** See [Tested hardware](docs/TESTED_HARDWARE.md) for verified models and firmware. Reports from other models are very welcome.
 
-## What's new in 0.2.2
+## What's new
 
-- **Free-energy / capped off-peak window tracker (optional, off by default):** enable it under **Settings → Devices & services → Sungrow EMS → Configure** to track grid import strictly inside a daily local-time window (daytime or overnight) up to an optional daily kWh cap. Exposes *Free energy active* (`binary_sensor`), *Free energy used* (`kWh`), and *Free energy remaining* (`kWh`) — purely local, read-only, and restart-safe. To change the start time, end time or cap later, just open **Configure** again.
-- **iHM `8052` log-noise fix on firmware `P023`:** `8052` invalid readings are now ignored whenever `8051` is off (`0` or `0x55`, i.e. not `0xAA`).
+- **v0.2.3 — Optional electricity pricing & cost tracker + 3 new built-in dashboard cards:** track live import prices, feed-in tariffs, daily/yesterday net costs (including daily supply charge) and cumulative cost/credit totals using Home Assistant's currency, plus new *Live Power Flow*, *Energy Bar Chart* and *Electricity Cost* Lovelace cards.
+- **v0.2.2 — Free-energy window tracker & built-in dashboard cards:** track grid import inside a daily free-energy or capped off-peak window, and add zero-dependency Sungrow EMS cards straight from the Home Assistant card picker.
 
-Full detail per version (including everything added in 0.2.1 and 0.2.0) is in the [CHANGELOG](CHANGELOG.md).
-
-## What's new in 0.2.1
-
-0.2.1 is a reliability, efficiency and compatibility release on top of 0.2.0, plus new read-only sensors for firmware versions and the inverter's forced-charging schedule. Full detail per version is in the [CHANGELOG](CHANGELOG.md).
-
-**New**
-- **Reconfigure after an inverter swap.** If **Reconfigure** sees a new serial number, it asks you to confirm that the inverter was replaced and keeps the entry, device, entities, history and statistics.
-- **Forced-charging schedule readback (HR 33208–33219, read-only).** Polled every 5 minutes, exposing *Forced charge schedule*, *Forced charge days*, and formatted *Forced charge window 1* / *Forced charge window 2* (`HH:MM–HH:MM → NN %` or `Not set`) diagnostic sensors.
-- **Extended firmware strings (IR 13250, 13265, 13280)** as three separate hourly blocks. When `13250` is reported, it populates the inverter device's `sw_version` (falling back to ARM firmware).
-- **Independent startup when the inverter is offline.** If an iHomeManager is configured and answers during setup while the inverter is offline, setup now succeeds and the inverter recovers automatically when it comes back (including one-time three-phase entity enabling).
-
-**Improved & fixed**
-- **Reduced Recorder database churn:** high-churn live attributes (`backup_power`, `average_power_w`, `finishes_at`, `minutes`, `raw_reading`, `pending_outliers`, `source_value`, `last_checked`, `approx_power_w`) are now excluded from the recorder while remaining live in the UI and templates, and *Force charge state* no longer triggers unnecessary 10 s coordinator updates.
-- **Prevented cross-coordinator double-feeding:** `DerivedEngine` now gates `SpikeFilter`, `LeftRiemann` and `PowerAverager` on the originating coordinator and fresh timestamps, preventing a single corrupt iHM reading from falsely re-baselining `SpikeFilter` on inverter polls.
-- **Time-weighted battery power average:** *Time until fully charged / discharged* now weight power samples by elapsed time rather than sample count.
-- **Inverter swap while Home Assistant runs:** switching to a different model profile clears skipped blocks (such as MPPT 4 on three-phase models) and unsupported keys without needing a restart.
-- **Control & write safety hardening:** `sungrow_ems.set_backup_reserve` now shares the active reserve-force-charge guard; `SafeWriter` refuses inverter EMS writes (`13050–13052`) behind an iHM; external-change detection only counts fresh reads of the watched settings register; restore retries dismiss their persistent notification on success; `ihm_compulsory` caps explicit `power_kw` by `8151` when `8149` is missing.
-- **Home Assistant 2026.10+ compatibility & blueprints:** uses `DeviceRegistry.async_get_device_by_identifier` when available; *Grid outage* and *EV charger fault* blueprints now catch restarts during an active outage or fault (`unavailable` → `on`); Modbus reconnect backoff fails fast; `8052` invalid readings are ignored while `8051` is disabled; PVOutput extended entity IDs and upload payloads are redacted in diagnostics.
-
-### Upgrading from 0.2.0
-
-- **Nothing is written to your devices** unless you turn on *Enable control* in the options.
-- No existing entity IDs or unique IDs changed, so history and the Energy dashboard carry over.
-- 17 new read-only diagnostic/schedule sensors are added on the inverter device (most disabled by default; *Forced charge schedule*, *Forced charge days*, and *Forced charge window 1 / 2* are enabled by default).
-- **With an iHomeManager**, *Total PV export*, *Daily direct consumption* and *Total direct consumption* are disabled once (they need a meter wired to the inverter and read 0 behind an iHM). Turn them back on if you want them; that is respected.
-- **Time until fully charged / discharged** are now text sensors. Home Assistant may offer to delete their old long-term statistics.
-- **iHM Device type** is now **Model** and shows *iHomeManager*. The entity ID is unchanged.
-- **Inverter Protocol number** (disabled by default) is removed: Sungrow made those registers reserved.
-- Changes to Min SoC, Max SoC or Backup reserve made in the app can take up to 5 minutes to show.
-- **Daily consumption, Self sufficient and the two percentages change from the day you update** (see above). Past days keep their old values. The *Battery discharge efficiency* option is gone; it is removed from your settings automatically.
-- No other entity IDs or unique IDs changed, so history and the Energy dashboard carry over.
+Full release history is in the [CHANGELOG](CHANGELOG.md).
 
 ## Read-only by default
 
@@ -87,7 +56,7 @@ Every write goes through one guarded path: an allowlist of registers, the model'
 
 ## Key metrics
 
-A selection of the entities (some are disabled by default). With an iHomeManager there are 211 (152 without one), plus 2 with PVOutput, 3 with Free-energy window, and 2 to 5 with control on. The full list is in [docs/ENTITIES_MAP.md](docs/ENTITIES_MAP.md). Home Assistant shows each entity with its device name in front, e.g. *SH10RS Daily PV generation* or *iHM Battery SoC*. Entity IDs keep the `sungrow_ems_inverter_` / `sungrow_ems_ihomemanager_` prefixes whatever the devices are called.
+A selection of the entities (some are disabled by default). With an iHomeManager there are 211 (152 without one), plus 2 with PVOutput, 3 with Free-energy window, 8 with Electricity pricing, and 2 to 5 with control on. The full list is in [docs/ENTITIES_MAP.md](docs/ENTITIES_MAP.md). Home Assistant shows each entity with its device name in front, e.g. *SH10RS Daily PV generation* or *iHM Battery SoC*. Entity IDs keep the `sungrow_ems_inverter_` / `sungrow_ems_ihomemanager_` prefixes whatever the devices are called.
 
 | Metric | Entity | Unit | Source |
 |---|---|---|---|
@@ -126,17 +95,26 @@ A selection of the entities (some are disabled by default). With an iHomeManager
 | Solar production | `sensor.sungrow_ems_inverter_total_pv_generation` |
 | Battery: energy going in | `sensor.sungrow_ems_inverter_total_battery_charge_cumulative` |
 | Battery: energy coming out | `sensor.sungrow_ems_inverter_total_battery_discharge` |
+| Grid consumption price *(optional)* | *Current electricity price* (when Electricity pricing is enabled) |
+| Return to grid rate *(optional)* | *Current feed-in tariff* (when Electricity pricing is enabled) |
+
+To track electricity costs in Home Assistant's Energy dashboard, enable **Electricity pricing & cost tracker** under **Configure**, then in **Settings → Dashboards → Energy** edit your Grid consumption source and pick **Use an entity with the current price** → *Current electricity price*, and for Return to grid pick **Use an entity with the current rate** → *Current feed-in tariff*.
+
+Sungrow EMS also includes built-in dashboard cards — including an **Electricity Cost** card that shows live rates plus today's and yesterday's net cost with your daily supply charge included.
 
 ### Built-in dashboard cards
 
-Sungrow EMS bundles four self-contained Lovelace cards with no external dependencies (no ApexCharts or separate HACS frontend install required). They register automatically on startup with a visual editor and entity auto-detection:
+Sungrow EMS bundles seven self-contained Lovelace cards with no external dependencies (no ApexCharts or separate HACS frontend install required). They register automatically on startup with a visual editor and entity auto-detection:
 
 | Card | Type | Purpose |
 |---|---|---|
+| **Sungrow EMS: Live Power Flow** | `custom:sungrow-ems-power-flow-card` | Animated SVG power-flow diagram (Solar, Grid, Home, Battery, optional EV) with integrated battery status footer |
+| **Sungrow EMS: Daily Overview** | `custom:sungrow-ems-daily-overview-card` | Two-column daily energy summary grid (PV, Home, Discharge/Charge, Purchase/Feed-in, Battery SoC, plus auto-detected tariffs) |
 | **Sungrow EMS: Solar Distribution** | `custom:sungrow-ems-solar-distribution-card` | Donut chart of today's PV split (Home, Battery, Export) |
 | **Sungrow EMS: Self Sufficiency** | `custom:sungrow-ems-self-sufficiency-card` | Donut chart of today's Self-sufficient vs Purchased share |
-| **Sungrow EMS: Daily Overview** | `custom:sungrow-ems-daily-overview-card` | Two-column daily energy summary grid (PV, Home, Discharge/Charge, Purchase/Feed-in, Battery SoC, plus optional tariffs) |
 | **Sungrow EMS: Energy Analysis** | `custom:sungrow-ems-energy-analysis-card` | Daily 00:00–24:00 power chart for Solar, Home, Grid, Battery and optional EV charger / SoC |
+| **Sungrow EMS: Energy Bar Chart** | `custom:sungrow-ems-energy-bar-card` | Day / Week / Month stacked energy bars using HA recorder statistics with optional kWh and net cost pills |
+| **Sungrow EMS: Electricity Cost** | `custom:sungrow-ems-cost-card` | Compact summary of live import price, feed-in tariff, net cost today (with supply charge) and yesterday's net cost |
 
 **How to add them:** open your dashboard, click **Edit Dashboard → Add Card**, and search for **`sungrow`**:
 
@@ -154,37 +132,23 @@ Sungrow EMS bundles four self-contained Lovelace cards with no external dependen
   <img src="https://raw.githubusercontent.com/Maximo101/sungrow_ems/main/docs/card2.png" alt="Sungrow EMS Energy Analysis card">
 </p>
 
+<p align="center">
+  <img src="https://raw.githubusercontent.com/Maximo101/sungrow_ems/main/docs/card3.png" alt="Sungrow EMS Live Power Flow, Energy Bar Chart and Electricity Cost cards">
+</p>
+
 ## Features
 
-- **Fully local Modbus TCP.** Reads the inverter (via WiNet-S / LAN) and the iHomeManager directly. Nothing leaves your network unless you turn on the optional PVOutput upload.
-- **Two independent coordinators**, one per device, so a slow or offline iHM never stalls inverter data (and vice versa).
-- **Fast polling.** 10 s default for both devices (5 s minimum). The iHM's mandatory 1 s gap between requests is respected automatically.
-- **Efficient block reads.** 163 registers in 17 batched blocks. Live values are read every poll; inverter settings every 5 minutes (as the protocol asks for read-write registers over WiNet-S), iHomeManager settings once a minute, and identity once an hour. If a device rejects part of a block, the hub splits it and remembers the working split.
-- **Resilient.** Last-known-good values are kept through short dropouts. Entities go unavailable only after a configurable number of failed polls (default 6). Reconnects use exponential backoff, and sockets are always released on unload, reload and failed setup.
-- **Sentinel filtering.** Sungrow's "not available" values (`0xFFFF`, `0x7FFF`, …) and out-of-range readings are dropped instead of appearing as spikes.
-- **Native replacements for common YAML templates:** spike-filtered grid totals, midnight-reset daily meters, daily consumption, self-sufficiency, PV split percentages (always sum to 100), battery status, usable energy and time-to-full / time-to-empty estimates, split import/export and charge/discharge power, and a decoded System Status sensor.
-- **Opt-in control** with one guarded write path: allowlisted registers only, range checks against live limits, no write when nothing changes, cooldowns, a daily write budget per register, and read-back to confirm. Off by default.
-- **Forced charge to a target SoC** that restores your previous settings on target, time limit, cancel, Home Assistant stop, and after a crash.
-- **Model profiles** for SHxxRS and SHxxT, keyed by the model code the inverter reports.
-- **Optional PVOutput.org upload** of the values already polled (live or daily).
-- **Blueprints** for battery SoC alerts, grid outage / restore alerts and EV charger fault alerts.
-- **Diagnostics.** Per-device poll status sensors, plus a redacted *Download diagnostics* report (hosts, serial number and PVOutput API key / system ID removed).
-- **Runs beside other Sungrow integrations.** Unique IDs carry an `_ems` suffix and devices have their own names.
+- **100 % local Modbus TCP.** Talks directly to your Sungrow inverter (WiNet-S / LAN) and optional iHomeManager with fast 10 s polling, independent per-device coordinators, sentinel filtering and resilient reconnects.
+- **Ready-made energy & battery tracking (no YAML).** Spike-filtered grid meters for the Energy dashboard, daily consumption, self-sufficiency, PV split percentages, battery status, usable energy, and time-to-full / time-to-empty estimates.
+- **Built-in dashboard cards.** Seven zero-dependency Lovelace cards (Live Power Flow, Daily Overview, Solar Distribution, Self Sufficiency, Energy Analysis, Energy Bar Chart, and Electricity Cost) with visual editors and auto-detection.
+- **Optional electricity pricing & FiT.** Local time-of-use import tariffs, feed-in tariffs, capped free/peak windows, daily supply charge, net cost today/yesterday, and cumulative cost/credit statistics in Home Assistant's currency.
+- **Optional free-energy window tracker.** Track grid import inside a daily free-energy or capped off-peak window with *Free energy active*, *Used* and *Remaining* entities.
+- **Opt-in control (advanced).** Off by default. Guarded writes for Backup reserve, iHM energy management mode, EV charger mode, AC22 charge current, and forced charge to a target SoC with automatic restore.
+- **Optional PVOutput.org upload & blueprints.** Live or daily uploads to PVOutput.org, plus ready-to-import alert blueprints for battery SoC, grid outage and EV charger faults.
 
 ## Tested hardware
 
-| Component | Model / firmware | Connection |
-|---|---|---|
-| Hybrid inverter | SH10RS (10 kW single-phase), WiNet-S | Modbus TCP 502, unit ID 1 |
-| Battery | Sungrow SBR192 × 2 (38.4 kWh nameplate, reports 38.6 kWh) | via inverter |
-| Gateway | iHomeManager, firmware SV930.001.00.P014 | Modbus TCP 503, unit ID 247 |
-| EV charger | Sungrow AC22E-01 | via iHomeManager |
-
-Tested live on Home Assistant 2026.12.1 (maintainer's reference system). The test suite (201 tests) runs against a simulated inverter and iHomeManager, and against a Modbus TCP mock server seeded from a real register snapshot.
-
-Other SH-series hybrids that implement the *Communication Protocol of Residential and Small Industrial Hybrid Inverter* (V1.1.x) should work, since the register map follows the protocol, but they haven't been tested. Three-phase models (SHxxRT, SHxxT) are untested; the model profile enables their phase B/C sensors and skips registers they don't have. The SH10RS was tested for 0.2.0; an SH20T (three-phase) is being commissioned. **Reports from other models are very welcome.**
-
-The iHomeManager is optional. Without it you still get every inverter sensor, but grid-meter totals, the EV charger and the iHM-based derived sensors won't be available.
+See **[docs/TESTED_HARDWARE.md](docs/TESTED_HARDWARE.md)** for tested inverters, batteries, iHomeManager firmware and community model notes.
 
 ## Requirements
 
@@ -265,13 +229,15 @@ The integration reads the inverter serial number during setup and uses it as the
 | Spike filter: largest jump | 50 kWh | 1–1000. Grid Import/Export Safe ignore bigger single steps; the daily import/export meters skip bigger single steps too |
 | Spike filter: largest daily total | 200 kWh | 10–2000. A daily import or export at or above this counts as 0 in Daily consumption and the PV split |
 | Spike filter: readings to re-baseline | 3 | 2–30 consistent readings needed to accept a new baseline |
+| Enable free-energy window tracker | off | Track grid import inside a daily free-energy or capped off-peak window (start, end, optional daily kWh cap) |
+| Enable electricity pricing & cost tracker | off | Configure import tariffs (supply charge, default/shoulder, peak, off-peak, capped special/free) and feed-in tariffs in Home Assistant's currency |
 | Enable control (advanced) | off | See [Control](#control-opt-in-advanced). Turning it on opens a second page with the three settings below |
 | Allow unverified writes | off | AC22 charge current and the EV charger's Time plan |
 | AC22 unit ID behind the WiNet-S | 0 (off) | 0–247, from the WiNet-S web device list |
 | Forced charge time limit | 240 min | 10–720 min |
 | Enable PVOutput | off | See [PVOutput.org upload](#pvoutputorg-upload-optional) |
 
-Saving changed options reloads the integration. Turning control or PVOutput off keeps their settings for next time.
+Saving changed options reloads the integration. Turning optional features off cleans up their entities while keeping your saved settings for next time.
 
 ## PVOutput.org upload (optional)
 
@@ -329,16 +295,6 @@ Three automation blueprints are in [`blueprints/automation/sungrow_ems/`](bluepr
 
 Or go to **Settings → Automations & scenes → Blueprints → Import blueprint** and paste the file's GitHub address. Each blueprint asks for the entity to watch and the notify action to call (for example `notify.mobile_app_my_phone`), and can run extra actions of your own.
 
-## Running beside the original integration
-
-You can run Sungrow EMS next to the cloud/hybrid integration it grew out of while you validate the numbers:
-
-1. Leave the existing integration on iHM port **503**.
-2. Add Sungrow EMS with iHM port **504**.
-3. Compare history, then remove the old integration (and stop SunGather or any other poller) once you're happy.
-
-Because the iHM only accepts one connection per port, two pollers on the same port will fight and both will see timeouts.
-
 ## Known limitations
 
 - **Inverter total battery charge (13041)** returns an invalid high word on the SH10RS and is rejected; use *Total battery charge cumulative* (integrated from battery power) instead.
@@ -386,17 +342,16 @@ Snapshots contain the serial number and IP addresses unless `--redact` is used; 
 
 ## Documentation
 
+- **[Tested hardware](docs/TESTED_HARDWARE.md)** — verified hardware, firmware and model notes.
 - **[Entities and register map](docs/ENTITIES_MAP.md)** — every entity, the register behind it and its formula.
 - **[Architecture](docs/ARCHITECTURE.md)** — how the integration works, including the write-safety design.
 - **[Write candidates](docs/WRITE_CANDIDATES.md)** — audit of further write registers considered after 0.2.0.
 
 ## Credits
 
-Sungrow EMS started life as a fork of **[sungrow-solarcloud-haos-integration](https://github.com/Cyber40014/sungrow-solarcloud-haos-integration)** by **[@Cyber40014](https://github.com/Cyber40014)**.
-Huge thanks for the original integration: its entity keys (`mb_*`, `ihm_*`) and register selection are the foundation this project was built on. Since then the code has been rewritten as a local-only Modbus integration, with the cloud API removed and the coordinators, Modbus hub, register map and derived sensors redone from scratch.
+Thanks to:
 
-Also thanks to:
-
+- **[sungrow-solarcloud-haos-integration](https://github.com/Cyber40014/sungrow-solarcloud-haos-integration)** by **[@Cyber40014](https://github.com/Cyber40014)**, for the inspiration to run both the Sungrow iHomeManager and hybrid inverter locally over Modbus only.
 - **[SunGather](https://github.com/bohdan-s/SunGather)** by [@bohdan-s](https://github.com/bohdan-s), whose community register map was cross-checked for registers not covered by Sungrow's documents (those are flagged as unverified in `registers.py`).
 - **Sungrow**, for publishing the *Communication Protocol of Residential and Small Industrial Hybrid Inverter* (V1.1.17) and the *iHM Communication Protocol* (V1.0.2), which every register here is cross-referenced against.
 - The **[pymodbus](https://github.com/pymodbus-dev/pymodbus)** project.

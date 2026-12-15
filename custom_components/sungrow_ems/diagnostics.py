@@ -59,6 +59,7 @@ async def async_get_config_entry_diagnostics(
         "free_energy": runtime.free_energy.diagnostics()
         if runtime.free_energy
         else None,
+        "pricing": runtime.pricing.diagnostics() if runtime.pricing else None,
         "pvoutput": runtime.pvoutput.diagnostics() if runtime.pvoutput else None,
         "control": runtime.controller.diagnostics() if runtime.controller else None,
     }

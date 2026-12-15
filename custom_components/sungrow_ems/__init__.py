@@ -65,6 +65,7 @@ from .const import (
     CONF_INVERTER_HOST,
     CONF_INVERTER_PORT,
     CONF_INVERTER_SCAN_INTERVAL,
+    CONF_PRICING_ENABLED,
     CONF_PVOUTPUT_ENABLED,
     CONF_RETRIES,
     CONF_TIMEOUT,
@@ -108,6 +109,7 @@ from .force_charge import Method
 from .free_energy import FreeEnergySettings, FreeEnergyTracker
 from .frontend import async_register_frontend
 from .modbus import SungrowModbusHub
+from .pricing import PricingSettings, PricingTracker
 from .profiles import THREE_PHASE_KEYS
 from .pvoutput import PVOutputSettings, PVOutputUploader
 from .registers import Device
@@ -422,6 +424,12 @@ async def async_setup_entry(hass: HomeAssistant, entry: SungrowEmsConfigEntry) -
             hass, entry, runtime, FreeEnergySettings.from_options(entry.options)
         )
         entry.async_on_unload(runtime.free_energy.async_start())
+
+    if get_option(entry, CONF_PRICING_ENABLED, False):
+        runtime.pricing = PricingTracker(
+            hass, entry, runtime, PricingSettings.from_options(entry.options)
+        )
+        entry.async_on_unload(runtime.pricing.async_start())
 
     if get_option(entry, CONF_PVOUTPUT_ENABLED, False):
         # Optional cloud upload. It only reads the snapshots above; a PVOutput

@@ -10,7 +10,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from dataclasses import dataclass
 import logging
-from typing import Any, Final
+from typing import Any, Final, Literal
 
 from homeassistant.config_entries import (
     ConfigEntry,
@@ -58,6 +58,25 @@ from .const import (
     CONF_INVERTER_HOST,
     CONF_INVERTER_PORT,
     CONF_INVERTER_SCAN_INTERVAL,
+    CONF_PRICING_DAILY_SUPPLY,
+    CONF_PRICING_ENABLED,
+    CONF_PRICING_FIT_DEFAULT,
+    CONF_PRICING_FIT_PEAK_CAP,
+    CONF_PRICING_FIT_PEAK_END,
+    CONF_PRICING_FIT_PEAK_RATE,
+    CONF_PRICING_FIT_PEAK_START,
+    CONF_PRICING_OFFPEAK_END,
+    CONF_PRICING_OFFPEAK_RATE,
+    CONF_PRICING_OFFPEAK_START,
+    CONF_PRICING_PEAK_END,
+    CONF_PRICING_PEAK_RATE,
+    CONF_PRICING_PEAK_START,
+    CONF_PRICING_PEAK_WEEKDAYS_ONLY,
+    CONF_PRICING_SHOULDER_RATE,
+    CONF_PRICING_SPECIAL_CAP,
+    CONF_PRICING_SPECIAL_END,
+    CONF_PRICING_SPECIAL_RATE,
+    CONF_PRICING_SPECIAL_START,
     CONF_PVOUTPUT_API_KEY,
     CONF_PVOUTPUT_CUMULATIVE,
     CONF_PVOUTPUT_DAILY_TIME,
@@ -87,6 +106,24 @@ from .const import (
     DEFAULT_INVERTER_DEVICE_ID,
     DEFAULT_INVERTER_PORT,
     DEFAULT_INVERTER_SCAN_INTERVAL,
+    DEFAULT_PRICING_DAILY_SUPPLY,
+    DEFAULT_PRICING_FIT_DEFAULT,
+    DEFAULT_PRICING_FIT_PEAK_CAP,
+    DEFAULT_PRICING_FIT_PEAK_END,
+    DEFAULT_PRICING_FIT_PEAK_RATE,
+    DEFAULT_PRICING_FIT_PEAK_START,
+    DEFAULT_PRICING_OFFPEAK_END,
+    DEFAULT_PRICING_OFFPEAK_RATE,
+    DEFAULT_PRICING_OFFPEAK_START,
+    DEFAULT_PRICING_PEAK_END,
+    DEFAULT_PRICING_PEAK_RATE,
+    DEFAULT_PRICING_PEAK_START,
+    DEFAULT_PRICING_PEAK_WEEKDAYS_ONLY,
+    DEFAULT_PRICING_SHOULDER_RATE,
+    DEFAULT_PRICING_SPECIAL_CAP,
+    DEFAULT_PRICING_SPECIAL_END,
+    DEFAULT_PRICING_SPECIAL_RATE,
+    DEFAULT_PRICING_SPECIAL_START,
     DEFAULT_PVOUTPUT_DAILY_TIME,
     DEFAULT_PVOUTPUT_SEND_VALUES,
     DEFAULT_PVOUTPUT_STATUS_INTERVAL,
@@ -103,6 +140,9 @@ from .const import (
     MAX_FORCE_CHARGE_TIMEOUT,
     MAX_FREE_ENERGY_CAP,
     MAX_IHM_REQUEST_INTERVAL,
+    MAX_PRICING_CAP,
+    MAX_PRICING_DAILY_SUPPLY,
+    MAX_PRICING_RATE,
     MAX_RETRIES,
     MAX_SCAN_INTERVAL,
     MAX_SPIKE_REBASELINE_COUNT,
@@ -168,7 +208,10 @@ class _ProbeInfo:
 
 
 def _number(
-    minimum: float, maximum: float, step: float = 1, unit: str | None = None
+    minimum: float,
+    maximum: float,
+    step: float | Literal["any"] = 1,
+    unit: str | None = None,
 ) -> NumberSelector:
     config = NumberSelectorConfig(
         min=minimum, max=maximum, step=step, mode=NumberSelectorMode.BOX
@@ -770,6 +813,8 @@ class SungrowEmsOptionsFlow(_PVOutputSteps, OptionsFlowWithReload):
         self._control: dict[str, Any] = {}
         self._free_energy_enabled = False
         self._free_energy: dict[str, Any] = {}
+        self._pricing_enabled = False
+        self._pricing: dict[str, Any] = {}
         self._pv_enabled = False
         self._pv = {}
         self._pv_system_name = None
@@ -780,6 +825,7 @@ class SungrowEmsOptionsFlow(_PVOutputSteps, OptionsFlowWithReload):
         if user_input is not None:
             self._general = _normalise_options(user_input)
             self._free_energy_enabled = bool(user_input.get(CONF_FREE_ENERGY_ENABLED))
+            self._pricing_enabled = bool(user_input.get(CONF_PRICING_ENABLED))
             self._pv_enabled = bool(user_input.get(CONF_PVOUTPUT_ENABLED))
             if user_input.get(CONF_CONTROL_ENABLED):
                 return await self.async_step_control()
@@ -794,6 +840,7 @@ class SungrowEmsOptionsFlow(_PVOutputSteps, OptionsFlowWithReload):
         current = {
             **_OPTION_DEFAULTS,
             CONF_FREE_ENERGY_ENABLED: False,
+            CONF_PRICING_ENABLED: False,
             CONF_PVOUTPUT_ENABLED: False,
             CONF_CONTROL_ENABLED: False,
             **self.config_entry.options,
@@ -823,6 +870,7 @@ class SungrowEmsOptionsFlow(_PVOutputSteps, OptionsFlowWithReload):
                     MIN_SPIKE_REBASELINE_COUNT, MAX_SPIKE_REBASELINE_COUNT, 1
                 ),
                 vol.Required(CONF_FREE_ENERGY_ENABLED): BooleanSelector(),
+                vol.Required(CONF_PRICING_ENABLED, default=False): BooleanSelector(),
                 vol.Required(CONF_CONTROL_ENABLED): BooleanSelector(),
                 vol.Required(CONF_PVOUTPUT_ENABLED): BooleanSelector(),
             }
@@ -924,6 +972,179 @@ class SungrowEmsOptionsFlow(_PVOutputSteps, OptionsFlowWithReload):
         )
 
     async def _async_after_free_energy(self) -> ConfigFlowResult:
+        if self._pricing_enabled:
+            return await self.async_step_pricing()
+        self._pricing = {
+            **pricing_options(self.config_entry.options),
+            CONF_PRICING_ENABLED: False,
+        }
+        return await self._async_after_pricing()
+
+    async def async_step_pricing(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Electricity import & feed-in tariff schedule (purely local, read-only)."""
+        if user_input is not None:
+            self._pricing = {
+                CONF_PRICING_ENABLED: True,
+                CONF_PRICING_DAILY_SUPPLY: float(
+                    user_input.get(
+                        CONF_PRICING_DAILY_SUPPLY, DEFAULT_PRICING_DAILY_SUPPLY
+                    )
+                ),
+                CONF_PRICING_SHOULDER_RATE: float(
+                    user_input.get(
+                        CONF_PRICING_SHOULDER_RATE, DEFAULT_PRICING_SHOULDER_RATE
+                    )
+                ),
+                CONF_PRICING_PEAK_START: str(
+                    user_input.get(CONF_PRICING_PEAK_START, DEFAULT_PRICING_PEAK_START)
+                ),
+                CONF_PRICING_PEAK_END: str(
+                    user_input.get(CONF_PRICING_PEAK_END, DEFAULT_PRICING_PEAK_END)
+                ),
+                CONF_PRICING_PEAK_RATE: float(
+                    user_input.get(CONF_PRICING_PEAK_RATE, DEFAULT_PRICING_PEAK_RATE)
+                ),
+                CONF_PRICING_PEAK_WEEKDAYS_ONLY: bool(
+                    user_input.get(
+                        CONF_PRICING_PEAK_WEEKDAYS_ONLY,
+                        DEFAULT_PRICING_PEAK_WEEKDAYS_ONLY,
+                    )
+                ),
+                CONF_PRICING_OFFPEAK_START: str(
+                    user_input.get(
+                        CONF_PRICING_OFFPEAK_START, DEFAULT_PRICING_OFFPEAK_START
+                    )
+                ),
+                CONF_PRICING_OFFPEAK_END: str(
+                    user_input.get(
+                        CONF_PRICING_OFFPEAK_END, DEFAULT_PRICING_OFFPEAK_END
+                    )
+                ),
+                CONF_PRICING_OFFPEAK_RATE: float(
+                    user_input.get(
+                        CONF_PRICING_OFFPEAK_RATE, DEFAULT_PRICING_OFFPEAK_RATE
+                    )
+                ),
+                CONF_PRICING_SPECIAL_START: str(
+                    user_input.get(
+                        CONF_PRICING_SPECIAL_START, DEFAULT_PRICING_SPECIAL_START
+                    )
+                ),
+                CONF_PRICING_SPECIAL_END: str(
+                    user_input.get(
+                        CONF_PRICING_SPECIAL_END, DEFAULT_PRICING_SPECIAL_END
+                    )
+                ),
+                CONF_PRICING_SPECIAL_RATE: float(
+                    user_input.get(
+                        CONF_PRICING_SPECIAL_RATE, DEFAULT_PRICING_SPECIAL_RATE
+                    )
+                ),
+                CONF_PRICING_SPECIAL_CAP: float(
+                    user_input.get(
+                        CONF_PRICING_SPECIAL_CAP, DEFAULT_PRICING_SPECIAL_CAP
+                    )
+                ),
+                CONF_PRICING_FIT_DEFAULT: float(
+                    user_input.get(
+                        CONF_PRICING_FIT_DEFAULT, DEFAULT_PRICING_FIT_DEFAULT
+                    )
+                ),
+                CONF_PRICING_FIT_PEAK_START: str(
+                    user_input.get(
+                        CONF_PRICING_FIT_PEAK_START, DEFAULT_PRICING_FIT_PEAK_START
+                    )
+                ),
+                CONF_PRICING_FIT_PEAK_END: str(
+                    user_input.get(
+                        CONF_PRICING_FIT_PEAK_END, DEFAULT_PRICING_FIT_PEAK_END
+                    )
+                ),
+                CONF_PRICING_FIT_PEAK_RATE: float(
+                    user_input.get(
+                        CONF_PRICING_FIT_PEAK_RATE, DEFAULT_PRICING_FIT_PEAK_RATE
+                    )
+                ),
+                CONF_PRICING_FIT_PEAK_CAP: float(
+                    user_input.get(
+                        CONF_PRICING_FIT_PEAK_CAP, DEFAULT_PRICING_FIT_PEAK_CAP
+                    )
+                ),
+            }
+            return await self._async_after_pricing()
+
+        currency = self.hass.config.currency or "$"
+        rate_unit = f"{currency}/kWh"
+        day_unit = f"{currency}/day"
+        current = {
+            CONF_PRICING_DAILY_SUPPLY: DEFAULT_PRICING_DAILY_SUPPLY,
+            CONF_PRICING_SHOULDER_RATE: DEFAULT_PRICING_SHOULDER_RATE,
+            CONF_PRICING_PEAK_START: DEFAULT_PRICING_PEAK_START,
+            CONF_PRICING_PEAK_END: DEFAULT_PRICING_PEAK_END,
+            CONF_PRICING_PEAK_RATE: DEFAULT_PRICING_PEAK_RATE,
+            CONF_PRICING_PEAK_WEEKDAYS_ONLY: DEFAULT_PRICING_PEAK_WEEKDAYS_ONLY,
+            CONF_PRICING_OFFPEAK_START: DEFAULT_PRICING_OFFPEAK_START,
+            CONF_PRICING_OFFPEAK_END: DEFAULT_PRICING_OFFPEAK_END,
+            CONF_PRICING_OFFPEAK_RATE: DEFAULT_PRICING_OFFPEAK_RATE,
+            CONF_PRICING_SPECIAL_START: DEFAULT_PRICING_SPECIAL_START,
+            CONF_PRICING_SPECIAL_END: DEFAULT_PRICING_SPECIAL_END,
+            CONF_PRICING_SPECIAL_RATE: DEFAULT_PRICING_SPECIAL_RATE,
+            CONF_PRICING_SPECIAL_CAP: DEFAULT_PRICING_SPECIAL_CAP,
+            CONF_PRICING_FIT_DEFAULT: DEFAULT_PRICING_FIT_DEFAULT,
+            CONF_PRICING_FIT_PEAK_START: DEFAULT_PRICING_FIT_PEAK_START,
+            CONF_PRICING_FIT_PEAK_END: DEFAULT_PRICING_FIT_PEAK_END,
+            CONF_PRICING_FIT_PEAK_RATE: DEFAULT_PRICING_FIT_PEAK_RATE,
+            CONF_PRICING_FIT_PEAK_CAP: DEFAULT_PRICING_FIT_PEAK_CAP,
+            **pricing_options(self.config_entry.options),
+        }
+        schema = vol.Schema(
+            {
+                vol.Required(CONF_PRICING_DAILY_SUPPLY): _number(
+                    0, MAX_PRICING_DAILY_SUPPLY, "any", day_unit
+                ),
+                vol.Required(CONF_PRICING_SHOULDER_RATE): _number(
+                    0, MAX_PRICING_RATE, "any", rate_unit
+                ),
+                vol.Required(CONF_PRICING_PEAK_START): TimeSelector(),
+                vol.Required(CONF_PRICING_PEAK_END): TimeSelector(),
+                vol.Required(CONF_PRICING_PEAK_RATE): _number(
+                    0, MAX_PRICING_RATE, "any", rate_unit
+                ),
+                vol.Required(CONF_PRICING_PEAK_WEEKDAYS_ONLY): BooleanSelector(),
+                vol.Required(CONF_PRICING_OFFPEAK_START): TimeSelector(),
+                vol.Required(CONF_PRICING_OFFPEAK_END): TimeSelector(),
+                vol.Required(CONF_PRICING_OFFPEAK_RATE): _number(
+                    0, MAX_PRICING_RATE, "any", rate_unit
+                ),
+                vol.Required(CONF_PRICING_SPECIAL_START): TimeSelector(),
+                vol.Required(CONF_PRICING_SPECIAL_END): TimeSelector(),
+                vol.Required(CONF_PRICING_SPECIAL_RATE): _number(
+                    0, MAX_PRICING_RATE, "any", rate_unit
+                ),
+                vol.Required(CONF_PRICING_SPECIAL_CAP): _number(
+                    0, MAX_PRICING_CAP, 0.5, "kWh"
+                ),
+                vol.Required(CONF_PRICING_FIT_DEFAULT): _number(
+                    0, MAX_PRICING_RATE, "any", rate_unit
+                ),
+                vol.Required(CONF_PRICING_FIT_PEAK_START): TimeSelector(),
+                vol.Required(CONF_PRICING_FIT_PEAK_END): TimeSelector(),
+                vol.Required(CONF_PRICING_FIT_PEAK_RATE): _number(
+                    0, MAX_PRICING_RATE, "any", rate_unit
+                ),
+                vol.Required(CONF_PRICING_FIT_PEAK_CAP): _number(
+                    0, MAX_PRICING_CAP, 0.5, "kWh"
+                ),
+            }
+        )
+        return self.async_show_form(
+            step_id="pricing",
+            data_schema=self.add_suggested_values_to_schema(schema, current),
+        )
+
+    async def _async_after_pricing(self) -> ConfigFlowResult:
         if self._pv_enabled:
             self._pv_init(self.config_entry.options)
             return await self.async_step_pvoutput_account()
@@ -935,6 +1156,7 @@ class SungrowEmsOptionsFlow(_PVOutputSteps, OptionsFlowWithReload):
                 **pvoutput_options(self.config_entry.options),
                 **self._control,
                 **self._free_energy,
+                **self._pricing,
                 CONF_PVOUTPUT_ENABLED: False,
             }
         )
@@ -945,6 +1167,7 @@ class SungrowEmsOptionsFlow(_PVOutputSteps, OptionsFlowWithReload):
                 **self._general,
                 **self._control,
                 **self._free_energy,
+                **self._pricing,
                 **self._pv,
             }
         )
@@ -974,6 +1197,34 @@ FREE_ENERGY_OPTION_KEYS: tuple[str, ...] = (
 def free_energy_options(options: Mapping[str, Any]) -> dict[str, Any]:
     """The free-energy window settings stored in an options mapping."""
     return {k: options[k] for k in FREE_ENERGY_OPTION_KEYS if k in options}
+
+
+PRICING_OPTION_KEYS: tuple[str, ...] = (
+    CONF_PRICING_ENABLED,
+    CONF_PRICING_DAILY_SUPPLY,
+    CONF_PRICING_SHOULDER_RATE,
+    CONF_PRICING_PEAK_START,
+    CONF_PRICING_PEAK_END,
+    CONF_PRICING_PEAK_RATE,
+    CONF_PRICING_PEAK_WEEKDAYS_ONLY,
+    CONF_PRICING_OFFPEAK_START,
+    CONF_PRICING_OFFPEAK_END,
+    CONF_PRICING_OFFPEAK_RATE,
+    CONF_PRICING_SPECIAL_START,
+    CONF_PRICING_SPECIAL_END,
+    CONF_PRICING_SPECIAL_RATE,
+    CONF_PRICING_SPECIAL_CAP,
+    CONF_PRICING_FIT_DEFAULT,
+    CONF_PRICING_FIT_PEAK_START,
+    CONF_PRICING_FIT_PEAK_END,
+    CONF_PRICING_FIT_PEAK_RATE,
+    CONF_PRICING_FIT_PEAK_CAP,
+)
+
+
+def pricing_options(options: Mapping[str, Any]) -> dict[str, Any]:
+    """The electricity pricing settings stored in an options mapping."""
+    return {k: options[k] for k in PRICING_OPTION_KEYS if k in options}
 
 
 _OPTION_DEFAULTS: dict[str, Any] = {

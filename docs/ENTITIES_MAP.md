@@ -318,6 +318,33 @@ Computed by `DerivedEngine` on every update of either coordinator and at local m
 | `pvoutput_last_upload` | `sensor.sungrow_ems_inverter_pvoutput_last_upload` | on | Only while PVOutput is enabled; removed from the registry when it is turned off. Restored across restarts. Attributes describe the last attempt |
 | `pvoutput_donation_status` | `sensor.sungrow_ems_inverter_pvoutput_donation_status` | on | "Active" / "Not active" from `X-Rate-Limit-Limit` (≥ 300 = donation), or PVOutput's own error text |
 
+## Optional trackers (off by default)
+
+Attached to the iHomeManager device when configured, otherwise the inverter device (`sungrow_ems_inverter_…`). All entities are read-only, purely local, and removed from the registry when the feature is disabled.
+
+### Free-energy window tracker (+3, `free_energy.py`)
+
+| Key | Entity ID (with iHM) | Platform | Unit / State class | Notes |
+|---|---|---|---|---|
+| `free_energy_active` | `binary_sensor.sungrow_ems_ihomemanager_free_energy_active` | binary_sensor | — | On while inside the configured local-time window and below the daily cap (if any) |
+| `free_energy_used` | `sensor.sungrow_ems_ihomemanager_free_energy_used` | sensor (`RestoreSensor`) | kWh (`total`, midnight reset) | Grid import accumulated strictly inside today's window |
+| `free_energy_remaining` | `sensor.sungrow_ems_ihomemanager_free_energy_remaining` | sensor | kWh (`measurement`) | Remaining kWh before the daily cap; unavailable when cap is 0 (unlimited) |
+
+### Electricity pricing & cost tracker (+8, `pricing.py`)
+
+Uses Home Assistant's configured currency (`hass.config.currency`).
+
+| Key | Entity ID (with iHM) | Unit | State class | Notes |
+|---|---|---|---|---|
+| `current_electricity_price` | `sensor.sungrow_ems_ihomemanager_current_electricity_price` | `<currency>/kWh` | measurement | Live import price (Special/Free → Peak → Off-peak → Default/Shoulder); ready for HA Energy dashboard |
+| `current_feed_in_tariff` | `sensor.sungrow_ems_ihomemanager_current_feed_in_tariff` | `<currency>/kWh` | measurement | Live export rate (Peak FiT → Default FiT); ready for HA Energy dashboard |
+| `daily_import_cost` | `sensor.sungrow_ems_ihomemanager_daily_import_cost` | `<currency>` | total (`monetary`, midnight reset) | Today's grid import cost; anchors `RestoreSensor` persistence for the tracker |
+| `daily_export_credit` | `sensor.sungrow_ems_ihomemanager_daily_export_credit` | `<currency>` | total (`monetary`, midnight reset) | Today's grid export credit |
+| `daily_net_cost` | `sensor.sungrow_ems_ihomemanager_daily_net_cost` | `<currency>` | measurement | `daily_supply_charge + daily_import_cost − daily_export_credit` (negative on credit days) |
+| `yesterday_net_cost` | `sensor.sungrow_ems_ihomemanager_yesterday_net_cost` | `<currency>` | measurement | Final net cost of the previous local day, captured at midnight before reset |
+| `total_electricity_cost` | `sensor.sungrow_ems_ihomemanager_total_electricity_cost` | `<currency>` | total_increasing | Cumulative daily supply charge (added once per local day) + import cost |
+| `total_export_credit` | `sensor.sungrow_ems_ihomemanager_total_export_credit` | `<currency>` | total_increasing | Cumulative export credit |
+
 ## Control entities (opt-in, 0.2.0)
 
 Created only while **Enable control** is on (options → *Enable control (advanced)*); removed from the registry when it is turned off. Every change goes through `controller.async_write` → `writer.SafeWriter` (allowlist `profiles.WRITE_TARGETS`, model gate, bounds, no write if unchanged, cooldown, 24 h budget, read-back). Refusals raise `write_refused`, failures `write_failed`. `PARALLEL_UPDATES = 1`.

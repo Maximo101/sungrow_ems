@@ -66,6 +66,7 @@ if TYPE_CHECKING:
     from .controller import SungrowController
     from .derived import DerivedEngine
     from .free_energy import FreeEnergyTracker
+    from .pricing import PricingTracker
     from .pvoutput import PVOutputUploader
 
 _LOGGER = logging.getLogger(__name__)
@@ -522,6 +523,8 @@ class SungrowEmsRuntimeData:
     derived: DerivedEngine | None = None
     #: Optional free-energy window tracker (None unless enabled in options).
     free_energy: FreeEnergyTracker | None = None
+    #: Optional electricity pricing & cost tracker (None unless enabled in options).
+    pricing: PricingTracker | None = None
     #: Optional PVOutput.org uploader (None unless enabled in the options).
     pvoutput: PVOutputUploader | None = None
     #: Write controller (None unless "Enable control" is on in the options).
