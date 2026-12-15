@@ -9,12 +9,16 @@
 ![Status: Beta](https://img.shields.io/badge/status-beta-yellow)
 ![Read-only by default](https://img.shields.io/badge/Modbus-read--only%20by%20default-blue)
 
-A **100 % local** Home Assistant integration for Sungrow hybrid inverters and the Sungrow **iHomeManager** (iHM), over Modbus TCP. It gives you fast telemetry and ready-made energy tracking, plus a small set of opt-in controls, with no iSolarCloud account, no cloud polling and no YAML.
+A **100 % local** Home Assistant integration for Sungrow hybrid inverters and the Sungrow **iHomeManager** (iHM), over Modbus TCP. It gives you fast telemetry and ready-made energy tracking, plus a small set of opt-in controls, with no iSolarCloud account, no cloud polling, no YAML and now includes built in dashboard cards!
+
+<p align="center">
+  <img src="https://raw.githubusercontent.com/Maximo101/sungrow_ems/main/docs/card3.png" alt="Sungrow EMS Live Power Flow, Energy Bar Chart and Electricity Cost cards">
+</p>
 
 > [!WARNING]
 > **Beta / pre-release.** See [Tested hardware](docs/TESTED_HARDWARE.md) for verified models and firmware. Reports from other models are very welcome.
 
-## What's new
+## What's new - Latest
 
 - **v0.2.3 — Optional electricity pricing & cost tracker + 3 new built-in dashboard cards:** track live import prices, feed-in tariffs, daily/yesterday net costs (including daily supply charge) and cumulative cost/credit totals using Home Assistant's currency, plus new *Live Power Flow*, *Energy Bar Chart* and *Electricity Cost* Lovelace cards.
 - **v0.2.2 — Free-energy window tracker & built-in dashboard cards:** track grid import inside a daily free-energy or capped off-peak window, and add zero-dependency Sungrow EMS cards straight from the Home Assistant card picker.
@@ -130,10 +134,6 @@ Sungrow EMS bundles seven self-contained Lovelace cards with no external depende
 
 <p align="center">
   <img src="https://raw.githubusercontent.com/Maximo101/sungrow_ems/main/docs/card2.png" alt="Sungrow EMS Energy Analysis card">
-</p>
-
-<p align="center">
-  <img src="https://raw.githubusercontent.com/Maximo101/sungrow_ems/main/docs/card3.png" alt="Sungrow EMS Live Power Flow, Energy Bar Chart and Electricity Cost cards">
 </p>
 
 ## Features
@@ -351,8 +351,8 @@ Snapshots contain the serial number and IP addresses unless `--redact` is used; 
 
 Thanks to:
 
-- **[sungrow-solarcloud-haos-integration](https://github.com/Cyber40014/sungrow-solarcloud-haos-integration)** by **[@Cyber40014](https://github.com/Cyber40014)**, for the inspiration to run both the Sungrow iHomeManager and hybrid inverter locally over Modbus only.
-- **[SunGather](https://github.com/bohdan-s/SunGather)** by [@bohdan-s](https://github.com/bohdan-s), whose community register map was cross-checked for registers not covered by Sungrow's documents (those are flagged as unverified in `registers.py`).
+- **[sungrow-solarcloud-haos-integration](https://github.com/Cyber40014/sungrow-solarcloud-haos-integration)**, for the inspiration to run both the Sungrow iHomeManager and hybrid inverter locally over Modbus only.
+- **[SunGather](https://github.com/bohdan-s/SunGather)**, whose community register map was cross-checked for registers not covered by Sungrow's documents (those are flagged as unverified in `registers.py`).
 - **Sungrow**, for publishing the *Communication Protocol of Residential and Small Industrial Hybrid Inverter* (V1.1.17) and the *iHM Communication Protocol* (V1.0.2), which every register here is cross-referenced against.
 - The **[pymodbus](https://github.com/pymodbus-dev/pymodbus)** project.
 
