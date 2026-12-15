@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 from pathlib import Path
 import re
@@ -31,6 +32,7 @@ async def test_frontend_registers_static_path_and_extra_js_once(
     manifest_version = json.loads(
         (Path(frontend.__file__).parent / "manifest.json").read_text(encoding="utf-8")
     )["version"]
+    bundle_hash = hashlib.sha256(frontend.CARDS_FILE.read_bytes()).hexdigest()[:8]
 
     with patch.object(frontend, "add_extra_js_url") as mock_add_js:
         first = await frontend.async_register_frontend(hass)
@@ -47,7 +49,7 @@ async def test_frontend_registers_static_path_and_extra_js_once(
     assert paths[0].cache_headers is True
 
     mock_add_js.assert_called_once_with(
-        hass, f"/{DOMAIN}/{frontend.CARDS_FILENAME}?v={manifest_version}"
+        hass, f"/{DOMAIN}/{frontend.CARDS_FILENAME}?v={manifest_version}-{bundle_hash}"
     )
 
 

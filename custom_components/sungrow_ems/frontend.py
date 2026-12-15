@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 from pathlib import Path
@@ -22,15 +23,24 @@ CARDS_URL_BASE = f"/{DOMAIN}/{CARDS_FILENAME}"
 _DATA_REGISTERED = f"{DOMAIN}_frontend_registered"
 
 
-def _read_manifest_version() -> str:
-    """Return the integration version from manifest.json for cache busting."""
+def _read_cache_buster() -> str:
+    """Return ``<manifest version>-<8-char bundle hash>`` for cache busting.
+
+    Including a content hash of ``sungrow-ems-cards.js`` ensures browsers and
+    service workers always fetch updated card bundles even when testing
+    multiple builds under the same version number.
+    """
     manifest_path = Path(__file__).parent / "manifest.json"
     try:
         data = json.loads(manifest_path.read_text(encoding="utf-8"))
-        version = str(data.get("version", "")).strip()
-        return version or "0"
+        version = str(data.get("version", "")).strip() or "0"
     except Exception:
-        return "0"
+        version = "0"
+    try:
+        digest = hashlib.sha256(CARDS_FILE.read_bytes()).hexdigest()[:8]
+        return f"{version}-{digest}"
+    except Exception:
+        return version
 
 
 async def async_register_frontend(hass: HomeAssistant) -> bool:
@@ -54,7 +64,7 @@ async def async_register_frontend(hass: HomeAssistant) -> bool:
         _LOGGER.warning("Built-in Lovelace card bundle missing at %s", CARDS_FILE)
         return False
 
-    version = await hass.async_add_executor_job(_read_manifest_version)
+    cache_buster = await hass.async_add_executor_job(_read_cache_buster)
     await http.async_register_static_paths(
         [
             StaticPathConfig(
@@ -64,9 +74,9 @@ async def async_register_frontend(hass: HomeAssistant) -> bool:
             )
         ]
     )
-    add_extra_js_url(hass, f"{CARDS_URL_BASE}?v={version}")
+    add_extra_js_url(hass, f"{CARDS_URL_BASE}?v={cache_buster}")
     hass.data[_DATA_REGISTERED] = True
     _LOGGER.debug(
-        "Registered Sungrow EMS Lovelace cards at %s?v=%s", CARDS_URL_BASE, version
+        "Registered Sungrow EMS Lovelace cards at %s?v=%s", CARDS_URL_BASE, cache_buster
     )
     return True
