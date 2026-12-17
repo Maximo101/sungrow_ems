@@ -191,6 +191,10 @@ def profile_for(device_type_code: int | None) -> ModelProfile:
     ):
         # [INV] #115: 13039 only lists SH5.0-10RT, SH3.0-6.0RS, SH8.0-10RS, CX.
         unsupported.add("mb_battery_capacity_13039")
+    if family in (ModelFamily.SH_RS, ModelFamily.SH_T):
+        # HR 33042 (charge cutoff voltage) returns out-of-range/invalid values
+        # on live SH10RS and SH20T firmware.
+        unsupported.add("mb_charge_cutoff_voltage")
     if family in (ModelFamily.MG_RL, ModelFamily.SH_RL):
         unsupported.update(
             {

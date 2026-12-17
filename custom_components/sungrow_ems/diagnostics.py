@@ -38,6 +38,12 @@ TO_REDACT = {
     "pvoutput_v10",
     "pvoutput_v11",
     "pvoutput_v12",
+    "v7",
+    "v8",
+    "v9",
+    "v10",
+    "v11",
+    "v12",
 }
 
 
@@ -95,11 +101,15 @@ async def async_get_device_diagnostics(
     target = Device.IHM if is_ihm else Device.INVERTER
     coordinator = runtime.coordinator_for(target)
 
+    model = device.model
+    if isinstance(model, str) and " @ " in model:
+        model = f"{model.split(' @ ', 1)[0]} @ **REDACTED**"
+
     payload: dict[str, Any] = {
         "device": {
             "role": str(target),
             "name": device.name,
-            "model": device.model,
+            "model": model,
             "model_id": device.model_id,
             "sw_version": device.sw_version,
         },

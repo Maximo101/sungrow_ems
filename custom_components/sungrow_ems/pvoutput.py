@@ -408,6 +408,10 @@ def _at_least(minimum: float) -> Validator:
     return lambda value: value >= minimum
 
 
+def _in_range(minimum: float, maximum: float) -> Validator:
+    return lambda value: minimum <= value <= maximum
+
+
 def _non_zero(value: float) -> bool:
     return value != 0
 
@@ -435,6 +439,9 @@ _KWH: Final = 1000.0  # kWh -> Wh
 _KW: Final = 1000.0  # kW -> W
 #: Below this a grid voltage reading is a sleeping meter, not a real grid.
 _MIN_GRID_VOLTAGE: Final = 90.0
+#: Above this an iHM meter voltage is 3-phase line-to-line (~400-440 V) rather
+#: than phase-to-neutral; fall back to the inverter's phase A voltage for v6.
+_MAX_PHASE_VOLTAGE: Final = 300.0
 
 #: Every selectable source. Keys are stored in the options and translated in
 #: strings.json (selector.pvoutput_source).
@@ -520,7 +527,7 @@ PVOUTPUT_SOURCES: Final[dict[str, PVOutputSource]] = {
             "grid_voltage_ihm",
             "voltage",
             _ihm("ihm_meter_voltage_a"),
-            _at_least(_MIN_GRID_VOLTAGE),
+            _in_range(_MIN_GRID_VOLTAGE, _MAX_PHASE_VOLTAGE),
         ),
         PVOutputSource(
             "grid_voltage_inverter",

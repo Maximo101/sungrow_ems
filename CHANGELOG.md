@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+### Changed
+- **Daily Overview card (`custom:sungrow-ems-daily-overview-card`):** The optional bottom two tiles are now truly opt-in (nothing auto-populates when left empty), expose custom label fields in the visual editor (falling back to the chosen entity's friendly name), and format their values to two decimal places (e.g. `1.40 AUD`, `-0.20 AUD`).
+- **Live Power Flow card (`custom:sungrow-ems-power-flow-card`):** Redesigned with larger edge-to-edge circles (`r = 44`, no `360px` width cap, default grid size 9×8 with 7×7 minimum), direct DC-coupled source-to-sink curved flow lines (*Solar → Battery* first when charging, *Solar → Home*, *Solar → Grid*, *Grid → Home*, *Grid ↔ Battery*, *Battery → Home*, *Home → EV*), proportional multi-coloured source rings on Home, EV (while charging) and Battery (while charging from PV/Grid), optional EV SoC displayed above the car icon, non-clipping battery footer layout, and automatic hiding of Battery (plus footer) and EV nodes when those sensors are absent or unavailable.
+
+### Fixed
+- **PVOutput `v6` voltage on three-phase iHomeManager installs:** iHM register `8555` (`Grid voltage A`) reports line-to-line voltage (~405–440 V) on three-phase systems; `grid_voltage_ihm` now requires a phase-to-neutral range (`90–300 V`) so `auto` falls back to the inverter's phase-to-neutral `Phase A voltage` (~230 V) on three-phase sites while keeping iHM preferred on single-phase sites.
+- **Silenced `mb_charge_cutoff_voltage` (HR 33042) invalid-reading noise:** Marked `mb_charge_cutoff_voltage` as unsupported on `SH5-25T` and `SH8.0-10RS` profiles after confirming invalid readings on live SH20T and SH10RS hardware.
+- **Diagnostics redaction:** Redacted extended PVOutput `v7`–`v12` source entity IDs in `last_result.sources` and stripped the `@ <host>` IP suffix from `device.model` in per-device diagnostics downloads.
+
 ## 0.2.5
 
 ### Added

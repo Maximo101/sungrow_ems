@@ -555,6 +555,23 @@ async def test_disabled_means_no_entity_and_action_refuses(
         await hass.services.async_call(DOMAIN, "pvoutput_push_now", {}, blocking=True)
 
 
+@pytest.mark.usefixtures("seeded")
+async def test_v6_skips_three_phase_ihm_line_voltage(
+    hass: HomeAssistant,
+    aioclient_mock: AiohttpClientMocker,
+    ihm: FakeDevice,
+    inverter: FakeDevice,
+) -> None:
+    """Three-phase iHM line-to-line voltage (~410 V) falls back to inverter phase A."""
+    ihm.set("ihm_meter_voltage_a", 4093)  # 409.3 V line-to-line
+    inverter.set("mb_phase_a_voltage", 2339)  # 233.9 V phase-to-neutral
+    aioclient_mock.post(ADDSTATUS, text="OK 200: Added Status")
+    await _setup(hass, PV_OPTIONS)
+    await hass.services.async_call(DOMAIN, "pvoutput_push_now", {}, blocking=True)
+    body = _form(_calls(aioclient_mock, ADDSTATUS)[-1])
+    assert body["v6"] == "233.9"
+
+
 def test_format_hours_minutes() -> None:
     assert format_hours_minutes(675) == "11h 15m"
     assert format_hours_minutes(6) == "0h 6m"

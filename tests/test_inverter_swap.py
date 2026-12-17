@@ -352,9 +352,10 @@ async def test_spike_filter_drop_is_a_statistics_reset(hass: HomeAssistant) -> N
 
 def test_profile_excluded_keys() -> None:
     blocks = {"inv_mppt4": ("mb_mppt4_voltage", "mb_mppt4_current"), "x": ("a",)}
-    assert profile_for(SH10RS).excluded_keys(blocks) == frozenset()
+    assert profile_for(SH10RS).excluded_keys(blocks) == {"mb_charge_cutoff_voltage"}
     assert profile_for(SH20T).excluded_keys(blocks) == {
         "mb_mppt4_voltage",
         "mb_mppt4_current",
         "mb_battery_capacity_13039",
+        "mb_charge_cutoff_voltage",
     }
