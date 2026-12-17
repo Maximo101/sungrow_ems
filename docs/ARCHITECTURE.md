@@ -1,4 +1,4 @@
-# Sungrow EMS — architecture (v0.2.4)
+# Sungrow EMS — architecture (v0.2.5)
 
 How the integration is put together, how data moves through it, and where it can fail. Every name below is a real class, function or constant in `custom_components/sungrow_ems/`.
 
@@ -301,7 +301,7 @@ The Connection binary sensor goes off exactly when the coordinator raises `Updat
 | Read-write registers must not be read often through WiNet-S | INV §1.2 rule 6 | inverter FC03 blocks every 300 s; verified writes pushed in with `async_apply_write` |
 | iHM: one TCP connection per port, ≥ 1000 ms between requests, unit 247 | iHM §1, §1.2 | pacing (writes too), no auto-reconnect, probe reuses socket |
 | Input and holding tables reuse addresses (13050 …) | INV | words kept per table |
-| Model differences (phases, MPPTs, unsupported registers) by device type code | INV Table 10 and Table 3/4 remarks | `profiles.profile_for`: SH10RS 1 phase / 4 MPPT; SH20T 3 phase / 3 MPPT (MPPT4 skipped, 13039 unsupported, phase B/C enabled once) |
+| Model differences (phases, MPPTs, unsupported registers) by device type code | INV Table 10 and Table 3/4 remarks | `profiles.profile_for`: SH10RS 1 phase / 4 MPPT (`33042` unsupported); SH20T 3 phase / 3 MPPT (MPPT4 skipped, `13039` and `33042` unsupported, phase B/C enabled once) |
 | Behind an iHM the inverter runs External EMS (13050 = 3) | field observation | inverter 13050–13052 never written when an iHM is configured: both `SafeWriter` and `ForceChargeManager.async_start` refuse them, and no entity writes them |
 | iHM 8024: 1 Self-consumption, 5 Compulsory (app "Forced mode"); 4 VPP needs a heartbeat | iHM Table 4, §3.3.1 | VPP not allowed; AI mode / Time plan codes unknown, select shows `unknown` with `raw_code` / `raw_hex` attributes |
 | iHM 8048 codes 0xA4–0xA7 on SV930.001.00.P014 | site reads 2026-11-15 | Fast / ECO & fast / ECO & economic writable; 0xA7 needs "Allow unverified" |

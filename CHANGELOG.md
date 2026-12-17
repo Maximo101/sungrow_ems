@@ -17,7 +17,14 @@
 - **Silenced `mb_charge_cutoff_voltage` (HR 33042) invalid-reading noise:** Marked `mb_charge_cutoff_voltage` as unsupported on `SH5-25T` and `SH8.0-10RS` profiles after confirming invalid readings on live SH20T and SH10RS hardware.
 - **Diagnostics redaction:** Redacted extended PVOutput `v7`–`v12` source entity IDs in `last_result.sources` and stripped the `@ <host>` IP suffix from `device.model` in per-device diagnostics downloads.
 
+### Documentation & Development
+- Moved the full PVOutput.org guide out of `README.md` into `docs/PVOUTPUT.md` and linked to it from `README.md` (alongside streamlined *What's new*, *Features* and *Documentation* sections).
+- Realigned `README.md` (latest highlights, updated card screenshot captions, PVOutput `v6` three-phase fallback) and `docs/` (`ENTITIES_MAP.md`, `ARCHITECTURE.md`, `WRITE_CANDIDATES.md`) with v0.2.5 + post-v0.2.5 SH20T / card changes.
+- `precheck.sh` now defaults its tag check to `v<manifest version>` when called without an argument.
+
 ## 0.2.5
+
+Official Home Assistant Marketplace / HACS release.
 
 ### Added
 - **HACS & Hassfest CI validation.** Added `.github/workflows/validate.yml` running `hacs/action@main` and `home-assistant/actions/hassfest@master` on push, pull requests and nightly schedules.

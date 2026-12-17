@@ -1,6 +1,6 @@
-# Sungrow EMS — entity and register map (v0.2.4)
+# Sungrow EMS — entity and register map (v0.2.5)
 
-Every entity the integration creates, with the register (or formula) behind it. Updated for **v0.2.4** (added optional Battery & overnight load planner, Electricity pricing & cost tracker, Free-energy window tracker, extended firmware strings and forced-charging schedule readback).
+Every entity the integration creates, with the register (or formula) behind it. Updated for **v0.2.5** + post-v0.2.5 additions (added *Total EV charge energy* Riemann counter, marked `mb_charge_cutoff_voltage` unsupported on SH-T / SH-RS, optional Battery & overnight load planner, Electricity pricing & cost tracker, Free-energy window tracker, extended firmware strings and forced-charging schedule readback).
 
 Supersedes the v0.1.10 map. What changed in 0.2.0:
 - **Daily consumption** is now the AC energy balance `PV + import − export − 13040 + 13026` (no efficiency factor). The v0.1.10 formula subtracted only PV charging (13012) and multiplied discharge by 0.85.
@@ -387,7 +387,7 @@ Forced charge (actions `force_charge_start` / `force_charge_cancel`, `force_char
 | Key | Register | Note |
 |---|---|---|
 | `mb_grid_state` | IR 13030 | Reserved in V1.1.4–V1.1.17 (reads 0, shown "Not reported"); SunGather maps 0xAA off-grid / 0x55 on-grid. Use *Off-grid (backup) mode* |
-| `mb_total_battery_charge` | IR 13041–13042 | SH10RS (ARM SUNSTONE-H) returns a high word of 0xFFFF; rejected by the lifetime range check (0..1 GWh). Use *Total battery charge cumulative*. Re-check on the SH20T |
+| `mb_total_battery_charge` | IR 13041–13042 | SH10RS (ARM SUNSTONE-H) returns a high word of 0xFFFF; rejected by the lifetime range check (0..1 GWh). Confirmed valid on SH20T (`PEARL-H_B000.V000.P073`). Use *Total battery charge cumulative* on SH10RS |
 | `ihm_ev_charger_power` | IR 8594–8595 | Not in iHM V1.0.2; carried over from the upstream fork |
 
 ## Model profiles (`profiles.py`)
@@ -396,7 +396,7 @@ Forced charge (actions `force_charge_start` / `force_charge_cancel`, `force_char
 |---|---|---|
 | Phases | 1 | 3 — phase B/C sensors (`THREE_PHASE_KEYS`) enabled once (`three_phase_entities_enabled`) |
 | MPPTs | 4 | 3 — block `inv_mppt4` (5115/5116) skipped |
-| Unsupported keys | none | `mb_battery_capacity_13039` |
+| Unsupported keys | `mb_charge_cutoff_voltage` | `mb_battery_capacity_13039`, `mb_charge_cutoff_voltage` |
 | Inverter write targets | 13100, 13050–13052 | 13100, 13050–13052 |
 
 Unknown device type codes get a cautious profile with **no write targets**. MG5-12RL / SH3-10RL also drop `mb_drm_state`, `mb_feed_in_limitation_ratio`, `mb_active_power_limitation`, `mb_active_power_limit_ratio`.
@@ -406,9 +406,9 @@ All families from protocol Table 10, as `profile_for()` builds them:
 | Family | Phases | MPPTs | Skipped blocks | Unsupported keys |
 |---|---|---|---|---|
 | SH3.0-6.0RS | 1 | 2 | `inv_mppt4` | — |
-| SH8.0-10RS | 1 | 4 | — | — |
+| SH8.0-10RS | 1 | 4 | — | `mb_charge_cutoff_voltage` |
 | SH5.0-10RT | 3 | 2 | `inv_mppt4` | — |
-| SH5-25T | 3 | 2 (SH5T–SH12T), 3 (SH15T–SH25T) | `inv_mppt4` | `mb_battery_capacity_13039` |
+| SH5-25T | 3 | 2 (SH5T–SH12T), 3 (SH15T–SH25T) | `inv_mppt4` | `mb_battery_capacity_13039`, `mb_charge_cutoff_voltage` |
 | MG5-12RL | 1 | 2 or 3 | `inv_mppt4` | 13039, `mb_drm_state`, 13088–13090 |
 | SH3-10RL | 1 | 2 or 3 | `inv_mppt4` | 13039, `mb_drm_state`, 13088–13090 |
 | SH50-125CX | 3 | 10 | — | — |
@@ -425,16 +425,16 @@ The profile follows IR 5000 while Home Assistant runs. When the model changes (i
 | iHM HR 8048 | Firmware SV930.001.00.P014 with an AC22E-01 reports 0xA4–0xA7, not the documented 0xA0/0xA1 (confirmed 2026-11-15 against iSolarCloud) | `IHM_CHARGER_MODES`, `profiles.IHM_EV_CHARGER_MODES` |
 | iHM HR 8028 | Documented 1/0, firmware reports 0xAA/0x55; both decoded | `IHM_ON_OFF` |
 | iHM HR 8031 | S16 since V1.0.2 (Table 7 still says S32) | register note |
-| iHM HR 8024 | During the app's time-plan charge it stays 1 (Self-consumption) with 8025 = 0xAA, 8026 = 0; app AI mode / Time plan codes unknown | `profiles.IHM_APP_EMS_MODES` |
-| iHM HR 8049 | Read 0x55 in every mode until 2026-11-21, then 0xAA once (charger idle, Time plan). Meaning unclear; not writable | — |
+| iHM HR 8024 | On P014 during the app's time-plan charge it stayed 1 (Self-consumption); on P023 during iSolarCloud scheduled forced-charge blocks it reports 4 (VPP). App AI mode / Time plan codes unknown | `profiles.IHM_APP_EMS_MODES` |
+| iHM HR 8049 | Read 0x55 in every mode until 2026-11-21, then 0xAA in Time plan on P023. Meaning unclear; not writable | — |
 | iHM IR 8151 | Max charge power tapers near full (4.4 kW at 98.9 % SoC); caps a forced charge's 8026 setpoint | — |
-| IR 13021 / 13022 | Table says U16; V1.1.17 remark: S16 on SH8.0-10RS | register note |
-| IR 13039 | 0.1 kWh per spec (SunGather used 0.01 for SH6.0RS); not listed for SH-T | register note, profile |
-| IR 5214 | Sign used: + discharge, − charge (note says confirm against 13001 bits) | register note |
-| IR 5628 | Reads 0 on the reference SH10RS (valid but useless); only bounds `inverter_compulsory` | — |
-| HR 13088, 13089, 13090, 33042 | Invalid on every read on the reference SH10RS (`invalid_streak` 528 over ~44 h). Candidates for the SH_RS profile's `unsupported_keys` | planned |
+| IR 13021 / 13022 | Table says U16; V1.1.17 remark: S16 on SH8.0-10RS. On SH20T (`P073`), `13021` is signed S16 and `13022` is unsigned magnitude (`5214` is primary and signed) | register note |
+| IR 13039 | 0.1 kWh per spec; not listed for SH-T in V1.1.17 (capacity comes from iHM 8147 or inverter 5639) | register note, profile |
+| IR 5214 | Sign confirmed on SH10RS and SH20T (`P073` + WiNet-S2 `P035`): + discharge, − charge | register note |
+| IR 5628 | Reads 0 on the reference SH10RS, 30 kW on SH20T; only bounds `inverter_compulsory` | — |
+| HR 13088, 13089, 13090, 33042 | `33042` (`mb_charge_cutoff_voltage`) is invalid on both SH10RS and SH20T and is now in `unsupported_keys` for `SH_RS` and `SH_T`; `13088–13090` are valid on SH20T (invalid on SH10RS) | `profiles.py` |
 | iHM HR 8052 | Fails validation while active power limitation (8051) is off (`0x55` or `0` on P023); ignored by `coordinator.py` whenever `8051 != 0xAA` | `coordinator.py` |
-| iHM IR 8557 | Meter voltage C mirrors A (and B reads 0.1) on a single-phase site | — |
+| iHM IR 8554 / 8555–8557 | On three-phase P023 installs, `8554` (`ihm_meter_output_type`) still reads `0` while `8555–8557` report ~405–425 V line-to-line voltages (PVOutput `v6` caps `grid_voltage_ihm` at 300 V so it falls back to inverter `mb_phase_a_voltage`). On single-phase sites `8557` mirrors `8555` | `pvoutput.py` |
 
 ## Not read (protocol V1.1.17)
 

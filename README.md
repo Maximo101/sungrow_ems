@@ -12,7 +12,7 @@
 A **100 % local** Home Assistant integration for Sungrow hybrid inverters and the Sungrow **iHomeManager** (iHM), over Modbus TCP. It gives you fast telemetry and ready-made energy tracking, plus a small set of opt-in controls, with no iSolarCloud account, no cloud polling, no YAML and built-in dashboard cards.
 
 <p align="center">
-  <img src="https://raw.githubusercontent.com/Maximo101/sungrow_ems/main/docs/card3.png" alt="Sungrow EMS Live Power Flow, Energy Bar Chart and Electricity Cost cards">
+  <img src="https://raw.githubusercontent.com/Maximo101/sungrow_ems/main/docs/card3.png" alt="Sungrow EMS Live Power Flow, Energy Distribution and Energy Breakdown cards">
 </p>
 
 > [!WARNING]
@@ -20,8 +20,8 @@ A **100 % local** Home Assistant integration for Sungrow hybrid inverters and th
 
 ## What's new - Latest
 
+- **v0.2.5 — Marketplace Official release:** official Home Assistant Marketplace / HACS release (HACS & Hassfest CI validation, Marketplace `energy` category and compliant brand assets), plus updated built-in cards (*Energy Distribution*, redesigned *Live Power Flow*, *Daily Overview*, *Self Sufficiency* free-energy slice, *Energy Breakdown* Year view & EV series), *Total EV charge energy* sensor, and three-phase SH20T polish.
 - **v0.2.4 — Optional battery & overnight load planner + Overnight Planner card:** learns hourly house load (excluding EV charging), optionally integrates external solar forecast entities (such as Solcast PV Forecast) with local self-calibration, and exposes *Predicted overnight load*, *Required overnight SoC*, *Exportable battery surplus*, *Exportable surplus SoC* and *Estimated sunrise SoC* plus a new built-in *Overnight Planner* card.
-- **v0.2.3 — Optional electricity pricing & cost tracker + 3 new built-in dashboard cards:** track live import prices, feed-in tariffs, daily/yesterday net costs (including daily supply charge) and cumulative cost/credit totals using Home Assistant's currency, plus new *Live Power Flow*, *Energy Bar Chart* and *Electricity Cost* Lovelace cards.
 
 Full release history is in the [CHANGELOG](CHANGELOG.md).
 
@@ -147,7 +147,7 @@ Sungrow EMS bundles nine self-contained Lovelace cards with no external dependen
 </p>
 
 <p align="center">
-  <img src="https://raw.githubusercontent.com/Maximo101/sungrow_ems/main/docs/card4.png" alt="Sungrow EMS - Overnight Planner">
+  <img src="https://raw.githubusercontent.com/Maximo101/sungrow_ems/main/docs/card4.png" alt="Sungrow EMS Electricity Cost and Overnight Planner cards">
 </p>
 
 ## Features
@@ -159,7 +159,8 @@ Sungrow EMS bundles nine self-contained Lovelace cards with no external dependen
 - **Optional electricity pricing & FiT.** Local time-of-use import tariffs, feed-in tariffs, capped free/peak windows, daily supply charge, net cost today/yesterday, and cumulative cost/credit statistics in Home Assistant's currency.
 - **Optional free-energy window tracker.** Track grid import inside a daily free-energy or capped off-peak window with *Free energy active*, *Used* and *Remaining* entities.
 - **Opt-in control (advanced).** Off by default. Guarded writes for Backup reserve, iHM energy management mode, EV charger mode, AC22 charge current, and forced charge to a target SoC with automatic restore.
-- **Optional PVOutput.org upload & blueprints.** Live or daily uploads to PVOutput.org, plus ready-to-import alert blueprints for battery SoC, grid outage and EV charger faults.
+- **Optional PVOutput.org upload.** Off by default. Live or daily uploads to PVOutput.org, including donation-tier battery (`b1`–`b5`) and extended (`v7`–`v12`) values. See [docs/PVOUTPUT.md](docs/PVOUTPUT.md).
+- **Automation blueprints.** Ready-to-import alert blueprints for battery SoC, grid outage/restore and EV charger faults.
 
 ## Tested hardware
 
@@ -218,7 +219,7 @@ Sungrow EMS is added as a custom repository.
 | iHomeManager host | — | IP address or hostname of the iHM. Required when the iHM is enabled |
 | iHomeManager port | 503 | Each port takes one connection: use 502 or 504 if 503 is taken |
 | iHomeManager unit ID | 247 | Fixed by the iHM protocol; leave as is |
-| Enable PVOutput | off | See [PVOutput.org upload](#pvoutputorg-upload-optional) |
+| Enable PVOutput | off | See [PVOutput.org upload](docs/PVOUTPUT.md) |
 
 **Give both devices a fixed IP address (a DHCP reservation in your router).**
 
@@ -251,38 +252,15 @@ The integration reads the inverter serial number during setup and uses it as the
 | Allow unverified writes | off | AC22 charge current and the EV charger's Time plan |
 | AC22 unit ID behind the WiNet-S | 0 (off) | 0–247, from the WiNet-S web device list |
 | Forced charge time limit | 240 min | 10–720 min |
-| Enable PVOutput | off | See [PVOutput.org upload](#pvoutputorg-upload-optional) |
+| Enable PVOutput | off | See [PVOutput.org upload](docs/PVOUTPUT.md) |
 
 Saving changed options reloads the integration. Turning optional features off cleans up their entities while keeping your saved settings for next time.
 
 ## PVOutput.org upload (optional)
 
-<p align="center">
-  <img src="https://raw.githubusercontent.com/Maximo101/sungrow_ems/main/docs/pvoutput.png" alt="PVOutput.org Example of Live data">
-</p>
-<a href="https://pvoutput.org/">PVOutput</a> is a free online platform for sharing, tracking, and comparing solar photovoltaic (PV) system generation and energy consumption data.
+Off by default. Sungrow EMS can upload live status (every 5–15 min) or daily summaries to [PVOutput.org](https://pvoutput.org/), including donation-mode battery (`b1`–`b5`) and extended (`v7`–`v12`) values. It is the only part of the integration that talks to the internet.
 
-Off by default. Turn on **Enable PVOutput** during setup or in **Configure**, then follow the steps:
-
-1. **Account:** API key (with write access) and system ID from *pvoutput.org → Settings → API Settings*, account type (*Free* or *Donation*) and upload mode. They are checked against PVOutput before you continue.
-2. **Live status** (default): uploads every 5, 10 or 15 minutes on the clock (or *Auto*, following the Status Interval of your PVOutput system). Sends **power** (v2 + v4, recommended) or **energy** (v1 + v3), plus temperature (v5) and grid voltage (v6). In energy mode you can send v1 as the lifetime PV counter instead of today's total (PVOutput then works out the day itself). **Daily output** instead sends one summary a day (generation, consumption, export, peak power) at the time you choose; consumption and export need an iHomeManager.
-3. **Values** (live status only): each parameter is *Auto* (the integration's own source), another source, or *Do not send*. Daily output always uses the sources above.
-
-| Parameter | Auto source |
-|---|---|
-| v1 / v2 | Daily PV generation / PV DC power |
-| v3 / v4 | Daily consumption (needs an iHM) / iHM load power (inverter load power without an iHM) |
-| v5 | Inverter temperature (left out at exactly 0 °C, inverter asleep) |
-| v6 | iHM grid voltage A, else inverter phase A voltage (left out below 90 V) |
-| v7–v12 (donation) | Any Home Assistant entity you pick; empty by default |
-| b1–b5 (donation) | Battery power (+ charging), SoC (inverter, else iHM), usable battery size, lifetime charge, lifetime discharge |
-
-- **PVOutput last upload** and **PVOutput donation status** sensors show what happened; they are removed again if you turn PVOutput off.
-- The `sungrow_ems.pvoutput_push_now` action sends one upload straight away, to test the setup.
-- A rate limit pauses uploads until PVOutput allows them again. If a donation lapses, uploads carry on with the standard values only.
-- PVOutput is the only part of the integration that talks to the internet. It only reads values that were already polled and never touches the devices.
-
-https://pvoutput.org/help/index.html
+See **[docs/PVOUTPUT.md](docs/PVOUTPUT.md)** for full setup steps, auto-source mappings and notes.
 
 ## Entities
 
@@ -366,6 +344,7 @@ Snapshots contain the serial number and IP addresses unless `--redact` is used; 
 ## Documentation
 
 - **[Tested hardware](docs/TESTED_HARDWARE.md)** — verified hardware, firmware and model notes.
+- **[PVOutput.org upload](docs/PVOUTPUT.md)** — optional live and daily PVOutput.org setup, auto sources and donation mode.
 - **[Entities and register map](docs/ENTITIES_MAP.md)** — every entity, the register behind it and its formula.
 - **[Architecture](docs/ARCHITECTURE.md)** — how the integration works, including the write-safety design.
 - **[Write candidates](docs/WRITE_CANDIDATES.md)** — audit of further write registers considered after 0.2.0.

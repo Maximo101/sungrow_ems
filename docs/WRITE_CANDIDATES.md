@@ -31,12 +31,12 @@ Behind an iHomeManager the iHM owns the inverter (13050 reads 3, External EMS). 
 | Area | SH10RS (0xD1B) | SH20T (0xE26) | Impact |
 |---|---|---|---|
 | Rated power / BDC | 10 kW | 20 kW | 13052 (W) and iHM 8026 bounds come from live 5628 / 8149, not constants. If the ratio base is the rated power (iHM 8145), a **ratio** export limit (8031) doubles in kW for the same %: re-check any stored ratio after the swap |
-| Phases | 1 (5002 = 0, iHM 8554 = 0) | 3 (5002 = 1, iHM 8554 → 1) | Phase B/C sensors enabled once by the profile |
+| Phases | 1 (5002 = 0, iHM 8554 = 0) | 3 (5002 = 1; iHM 8554 may remain 0 on P023) | Inverter phase B/C sensors enabled once by the profile; PVOutput `v6` falls back to inverter phase A when iHM voltage > 300 V |
 | MPPT | 4 | 3 | `inv_mppt4` (5115/5116) skipped by the profile |
 | 13018 PV power limitation | not supported | supported | Candidate #4 is SH-T only |
 | 13001 DO configuration | not supported | supported | Candidate #11 is SH-T only |
-| 13039 battery capacity | supported | not listed | Not published on SH-T; capacity from iHM 8147 |
-| 13021 / 13022 battery current / power | S16 (RS remark) | U16 per table | Sign handling may differ; 5214 / 5631 stay primary |
+| 13039 battery capacity | supported | not listed | Not published on SH-T; capacity from iHM 8147 or inverter 5639 |
+| 13021 / 13022 battery current / power | S16 (RS remark) | 13021 S16, 13022 unsigned magnitude (confirmed on `P073`) | `5214` / `5631` work natively and stay primary |
 | 13200–13207 channel 2 meter | not supported | supported | Readback candidate |
 | 13250–13294 firmware strings | "not supported" (the reference SH10RS answers anyway) | supported | Readback implemented (v0.2.1) |
 | 33208–33219 forced-charging schedule | supported | supported | Same registers on both |

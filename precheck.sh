@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # Pre-release sanity check for sungrow_ems. Run from the repo root.
 # Works inside a git checkout or on a plain copy (falls back to find/grep).
-# Usage: ./precheck.sh v0.2.0
+# Usage: ./precheck.sh [vX.Y.Z]   (defaults to v<manifest version>)
 set -u
-TAG="${1:-v0.2.0}"
+TAG="${1:-}"
 fail=0
 
 USE_GIT=0
@@ -71,6 +71,7 @@ fi
 
 echo "== 2. Version & HACS metadata =="
 mver=$("$PY" -c 'import json;print(json.load(open("custom_components/sungrow_ems/manifest.json"))["version"])')
+if [ -z "$TAG" ]; then TAG="v$mver"; fi
 if [ "v$mver" = "$TAG" ]; then echo "ok: manifest $mver matches $TAG"; else echo "!! manifest $mver != tag $TAG"; fail=1; fi
 if [ -f hacs.json ]; then "$PY" -m json.tool hacs.json >/dev/null && echo "ok: hacs.json valid"; else echo "!! hacs.json missing at repo root"; fail=1; fi
 [ -f README.md ] && echo "ok: README.md present" || { echo "!! README.md missing"; fail=1; }
