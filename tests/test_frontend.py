@@ -67,6 +67,7 @@ def test_cards_bundle_defines_all_cards_and_valid_entity_ids() -> None:
         "sungrow-ems-energy-bar-card",
         "sungrow-ems-cost-card",
         "sungrow-ems-planner-card",
+        "sungrow-ems-energy-distribution-card",
     )
     for card_type in expected_cards:
         assert f'type: "{card_type}"' in source
@@ -74,6 +75,9 @@ def test_cards_bundle_defines_all_cards_and_valid_entity_ids() -> None:
     # Daily Overview exposes optional bottom-row label fields in the visual editor.
     assert 'name: "consumption_tariff_label"' in source
     assert 'name: "feed_in_tariff_label"' in source
+    # Self Sufficiency exposes optional free-energy breakdown; Energy Bar Chart exposes EV total.
+    assert 'name: "free_energy_entity"' in source
+    assert 'name: "ev_entity"' in source
 
     # Cross-check every quoted sungrow_ems sensor ID in DEFAULT_ENTITIES against
     # docs/ENTITIES_MAP.md so typos are caught automatically.

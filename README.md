@@ -60,7 +60,7 @@ Every write goes through one guarded path: an allowlist of registers, the model'
 
 ## Key metrics
 
-A selection of the entities (some are disabled by default). With an iHomeManager there are 211 (152 without one), plus 2 with PVOutput, 3 with Free-energy window, 8 with Electricity pricing, 5 with Overnight load planner, and 2 to 5 with control on. The full list is in [docs/ENTITIES_MAP.md](docs/ENTITIES_MAP.md). Home Assistant shows each entity with its device name in front, e.g. *SH10RS Daily PV generation* or *iHM Battery SoC*. Entity IDs keep the `sungrow_ems_inverter_` / `sungrow_ems_ihomemanager_` prefixes whatever the devices are called.
+A selection of the entities (some are disabled by default). With an iHomeManager there are 212 (152 without one), plus 2 with PVOutput, 3 with Free-energy window, 8 with Electricity pricing, 5 with Overnight load planner, and 2 to 5 with control on. The full list is in [docs/ENTITIES_MAP.md](docs/ENTITIES_MAP.md). Home Assistant shows each entity with its device name in front, e.g. *SH10RS Daily PV generation* or *iHM Battery SoC*. Entity IDs keep the `sungrow_ems_inverter_` / `sungrow_ems_ihomemanager_` prefixes whatever the devices are called.
 
 | Metric | Entity | Unit | Source |
 |---|---|---|---|
@@ -82,7 +82,7 @@ A selection of the entities (some are disabled by default). With an iHomeManager
 | Consumption today | `sensor.sungrow_ems_inverter_daily_consumption` | kWh | Calculated |
 | Self-sufficiency today | `…inverter_self_sufficient`, `…inverter_self_sufficient_percentage` | kWh, % | Calculated |
 | Where today's PV went (battery / home / grid) | `…inverter_battery_charged_from_pv_percentage`, `…inverter_daily_consumption_from_pv_percentage`, `…inverter_daily_export_to_grid_percentage` | % | Calculated |
-| EV charger power and status | `…ihomemanager_ev_charger_power`, `…ihomemanager_ev_charger_status` | W, text | iHM |
+| EV charger power, status and cumulative energy | `…ihomemanager_ev_charger_power`, `…ihomemanager_ev_charger_status`, `…ihomemanager_total_ev_charge_energy` | W, text, kWh | iHM / Calculated |
 | System status (decoded power flow) | `sensor.sungrow_ems_inverter_system_status` | text | Calculated |
 | Inverter state and temperature | `…inverter_running_state`, `…inverter_temperature` | text, °C | Inverter |
 | Grid voltage and frequency | `…ihomemanager_grid_voltage_a`, `…ihomemanager_grid_frequency` | V, Hz | iHM |
@@ -116,16 +116,17 @@ Sungrow EMS also includes built-in dashboard cards — including an **Electricit
 
 ### Built-in dashboard cards
 
-Sungrow EMS bundles eight self-contained Lovelace cards with no external dependencies (no ApexCharts or separate HACS frontend install required). They register automatically on startup with a visual editor and entity auto-detection:
+Sungrow EMS bundles nine self-contained Lovelace cards with no external dependencies (no ApexCharts or separate HACS frontend install required). They register automatically on startup with a visual editor and entity auto-detection:
 
 | Card | Type | Purpose |
 |---|---|---|
-| **Sungrow EMS: Live Power Flow** | `custom:sungrow-ems-power-flow-card` | Animated SVG power-flow diagram (Solar, Grid, Home, Battery, optional EV) with integrated battery status footer |
-| **Sungrow EMS: Daily Overview** | `custom:sungrow-ems-daily-overview-card` | Two-column daily energy summary grid (PV, Home, Discharge/Charge, Purchase/Feed-in, Battery SoC, plus auto-detected tariffs) |
+| **Sungrow EMS: Live Power Flow** | `custom:sungrow-ems-power-flow-card` | Animated SVG power-flow diagram (Solar, Grid, Home, Battery, optional EV) with proportional source rings, dynamic state colours, SoC-filled battery icon, directional arrows and battery status footer |
+| **Sungrow EMS: Energy Distribution** | `custom:sungrow-ems-energy-distribution-card` | Period energy distribution flow diagram (**Day / Week / Month / Year**) for Solar, Grid, Battery, Home and optional EV |
+| **Sungrow EMS: Daily Overview** | `custom:sungrow-ems-daily-overview-card` | Two-column daily energy summary grid (PV, Home, Discharge/Charge, Purchase/Feed-in, Battery usable & SoC, plus optional custom bottom tiles) |
 | **Sungrow EMS: Solar Distribution** | `custom:sungrow-ems-solar-distribution-card` | Donut chart of today's PV split (Home, Battery, Export) |
-| **Sungrow EMS: Self Sufficiency** | `custom:sungrow-ems-self-sufficiency-card` | Donut chart of today's Self-sufficient vs Purchased share |
+| **Sungrow EMS: Self Sufficiency** | `custom:sungrow-ems-self-sufficiency-card` | Donut chart of today's Self-sufficient vs Purchased share (automatically adds a **Free energy** slice when the free-energy tracker is active) |
 | **Sungrow EMS: Energy Analysis** | `custom:sungrow-ems-energy-analysis-card` | Daily 00:00–24:00 power chart for Solar, Home, Grid, Battery and optional EV charger / SoC |
-| **Sungrow EMS: Energy Bar Chart** | `custom:sungrow-ems-energy-bar-card` | Day / Week / Month stacked energy bars using HA recorder statistics with optional kWh and net cost pills |
+| **Sungrow EMS: Energy Bar Chart** | `custom:sungrow-ems-energy-bar-card` | Day / Week / Month / Year stacked energy bars using HA recorder statistics (Solar, Battery, Grid, optional EV charge) with optional kWh and net cost pills |
 | **Sungrow EMS: Electricity Cost** | `custom:sungrow-ems-cost-card` | Compact summary of live import price, feed-in tariff, net cost today (with supply charge) and yesterday's net cost |
 | **Sungrow EMS: Overnight Planner** | `custom:sungrow-ems-planner-card` | Compact summary of predicted overnight load, required SoC, exportable battery surplus, and estimated sunrise SoC |
 
@@ -153,7 +154,7 @@ Sungrow EMS bundles eight self-contained Lovelace cards with no external depende
 
 - **100 % local Modbus TCP.** Talks directly to your Sungrow inverter (WiNet-S / LAN) and optional iHomeManager with fast 10 s polling, independent per-device coordinators, sentinel filtering and resilient reconnects.
 - **Ready-made energy & battery tracking (no YAML).** Spike-filtered grid meters for the Energy dashboard, daily consumption, self-sufficiency, PV split percentages, battery status, usable energy, and time-to-full / time-to-empty estimates.
-- **Built-in dashboard cards.** Eight zero-dependency Lovelace cards (Live Power Flow, Daily Overview, Solar Distribution, Self Sufficiency, Energy Analysis, Energy Bar Chart, Electricity Cost, and Overnight Planner) with visual editors and auto-detection.
+- **Built-in dashboard cards.** Nine zero-dependency Lovelace cards (Live Power Flow, Energy Distribution, Daily Overview, Solar Distribution, Self Sufficiency, Energy Analysis, Energy Bar Chart, Electricity Cost, and Overnight Planner) with visual editors and auto-detection.
 - **Optional battery & overnight load planner.** Learns hourly household consumption (excluding EV charging), optionally reads external solar forecast entities (e.g. Solcast PV Forecast) with local self-calibration, and calculates required overnight SoC, exportable battery surplus, and estimated sunrise SoC.
 - **Optional electricity pricing & FiT.** Local time-of-use import tariffs, feed-in tariffs, capped free/peak windows, daily supply charge, net cost today/yesterday, and cumulative cost/credit statistics in Home Assistant's currency.
 - **Optional free-energy window tracker.** Track grid import inside a daily free-energy or capped off-peak window with *Free energy active*, *Used* and *Remaining* entities.

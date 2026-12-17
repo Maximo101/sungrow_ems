@@ -39,10 +39,10 @@ PACKAGE = Path(sensor_types.__file__).parent
 
 
 def test_entity_counts() -> None:
-    # 178 register sensors + 2 poll status + 26 derived + 3 binary
-    # + 2 connection = 211
+    # 178 register sensors + 2 poll status + 27 derived + 3 binary
+    # + 2 connection = 212
     assert len(SENSOR_DESCRIPTIONS) == 178 == len(REGISTERS_BY_KEY)
-    assert len(DERIVED_SENSORS) == 26
+    assert len(DERIVED_SENSORS) == 27
     assert len(BINARY_SENSORS) == 3
     keys = [d.key for d in (*SENSOR_DESCRIPTIONS, *DERIVED_SENSORS, *BINARY_SENSORS)]
     assert len(keys) == len(set(keys))

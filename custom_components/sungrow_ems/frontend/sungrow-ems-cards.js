@@ -11,20 +11,23 @@
  *   6. custom:sungrow-ems-energy-bar-card          (Day/Week/Month Stacked Energy Bars)
  *   7. custom:sungrow-ems-cost-card                (Compact Electricity Cost Summary)
  *   8. custom:sungrow-ems-planner-card             (Compact Overnight Load & Surplus Planner)
+ *   9. custom:sungrow-ems-energy-distribution-card (Period Energy Distribution Flow Diagram)
  */
 
 (() => {
   "use strict";
 
   const COLORS = {
-    solar: "#F59322",     // Warm orange (PV generation / Self-sufficient)
-    home: "#EAB308",      // Golden yellow (Home usage / PV to home)
-    battery: "#2EB872",   // Emerald green (Battery charge / discharge / PV to battery)
-    grid: "#5B84F6",      // Cornflower blue (Grid import / export / Purchased)
-    ev: "#A855F7",        // Purple (EV charger / auxiliary)
-    soc: "#2DD4BF",       // Teal (Battery SoC)
-    tariffIn: "#B8956A",  // Warm tan (Consumption tariff, optional)
-    tariffOut: "#2BB6C6", // Cyan (Feed-in tariff, optional)
+    solar: "#F59322",      // Warm orange (PV generation / Self-sufficient)
+    home: "#EAB308",       // Golden yellow (Home usage / PV to home)
+    battery: "#2EB872",    // Emerald green (Battery charge / discharge / PV to battery)
+    grid: "#5B84F6",       // Cornflower blue (Grid import / Purchased)
+    gridExport: "#2BB6C6", // Cyan (Grid export / Feed-in)
+    ev: "#A855F7",         // Purple (EV charger / auxiliary)
+    soc: "#2DD4BF",        // Teal (Battery SoC)
+    inactive: "#94A3B8",   // Slate grey (Idle / no generation)
+    tariffIn: "#B8956A",   // Warm tan (Consumption tariff, optional)
+    tariffOut: "#2BB6C6",  // Cyan (Feed-in tariff, optional)
   };
 
   const DEFAULT_ENTITIES = {
@@ -58,6 +61,8 @@
     totalImportFallback: "sensor.sungrow_ems_inverter_total_import_inverter",
     totalExport: "sensor.sungrow_ems_ihomemanager_grid_export_safe",
     totalExportFallback: "sensor.sungrow_ems_inverter_total_export_inverter",
+    totalEvCharge: "sensor.sungrow_ems_ihomemanager_total_ev_charge_energy",
+    freeEnergyUsed: "sensor.sungrow_ems_ihomemanager_free_energy_used",
     currentPrice: "sensor.sungrow_ems_ihomemanager_current_electricity_price",
     currentFit: "sensor.sungrow_ems_ihomemanager_current_feed_in_tariff",
     dailyNetCost: "sensor.sungrow_ems_ihomemanager_daily_net_cost",
@@ -122,6 +127,24 @@
     const abs = Math.abs(watts);
     if (abs >= 1000) return `${(watts / 1000).toFixed(2)} kW`;
     return `${Math.round(watts)} W`;
+  }
+
+  function getEnergyKwh(hass, entityId) {
+    const val = getNumericState(hass, entityId);
+    if (val === null) return null;
+    const unit = String(getUnit(hass, entityId, "kWh")).trim().toLowerCase();
+    if (unit === "wh") return val / 1000;
+    if (unit === "mwh") return val * 1000;
+    return val;
+  }
+
+  function formatEnergy(kwh) {
+    if (kwh === null || kwh === undefined || !Number.isFinite(kwh)) return "--";
+    const abs = Math.abs(kwh);
+    if (abs >= 10000) return `${(kwh / 1000).toFixed(1)} MWh`;
+    if (abs >= 1000) return `${(kwh / 1000).toFixed(2)} MWh`;
+    if (abs >= 100) return `${Math.round(kwh)} kWh`;
+    return `${kwh.toFixed(1)} kWh`;
   }
 
   function formatCurrency(val, currency = "$", decimals = 2) {
@@ -224,7 +247,13 @@
       this._hass = hass;
       const items = this._getItems();
       const sig = items
-        .map((it) => `${it.entity}:${getNumericState(hass, it.entity)}:${it.color}:${it.label}`)
+        .map((it) => {
+          const v =
+            it.valueOverride !== undefined
+              ? it.valueOverride
+              : getNumericState(hass, it.entity);
+          return `${it.entity}:${v}:${it.color}:${it.label}`;
+        })
         .join("|");
       if (sig !== this._lastSig) {
         this._lastSig = sig;
@@ -261,7 +290,10 @@
       const items = this._getItems();
 
       const values = items.map((it) => {
-        const num = getNumericState(this._hass, it.entity);
+        const num =
+          it.valueOverride !== undefined
+            ? it.valueOverride
+            : getNumericState(this._hass, it.entity);
         return {
           ...it,
           value: num !== null ? Math.max(0, num) : null,
@@ -617,7 +649,10 @@
           { name: "title", selector: { text: {} } },
           { name: "self_sufficient_entity", selector: { entity: { domain: "sensor" } } },
           { name: "purchased_entity", selector: { entity: { domain: "sensor" } } },
+          { name: "free_energy_entity", selector: { entity: { domain: "sensor" } } },
+          { name: "import_entity", selector: { entity: { domain: "sensor" } } },
           { name: "self_sufficient_label", selector: { text: {} } },
+          { name: "free_energy_label", selector: { text: {} } },
           { name: "purchased_label", selector: { text: {} } },
           {
             name: "header_layout",
@@ -638,7 +673,10 @@
             title: "Card title",
             self_sufficient_entity: "Self-sufficient (%)",
             purchased_entity: "Purchased (%)",
+            free_energy_entity: "Free energy used (kWh, optional)",
+            import_entity: "Daily grid import (kWh, optional)",
             self_sufficient_label: "Self-sufficient label (optional)",
+            free_energy_label: "Free energy label (optional)",
             purchased_label: "Purchased label (optional)",
             header_layout: "Header layout",
             show_slice_labels: "Show values on donut slices",
@@ -654,32 +692,93 @@
 
     _getItems() {
       const cfg = this._config;
-      return [
+      const selfSuffEntity =
+        cfg.self_sufficient_entity ||
+        findEntity(
+          this._hass,
+          DEFAULT_ENTITIES.selfSufficientPct,
+          "_self_sufficient_percentage"
+        );
+      const purchasedEntity =
+        cfg.purchased_entity ||
+        findEntity(
+          this._hass,
+          DEFAULT_ENTITIES.purchasedPct,
+          "_purchased_percentage"
+        );
+      const freeEntity =
+        cfg.free_energy_entity ||
+        findOptionalEntity(
+          this._hass,
+          DEFAULT_ENTITIES.freeEnergyUsed,
+          "_free_energy_used"
+        );
+      const importEntity =
+        cfg.import_entity ||
+        findOptionalEntity(
+          this._hass,
+          DEFAULT_ENTITIES.dailyImport,
+          "_daily_import"
+        );
+      const consEntity =
+        cfg.consumption_entity ||
+        findOptionalEntity(
+          this._hass,
+          DEFAULT_ENTITIES.dailyConsumption,
+          "_daily_consumption"
+        );
+
+      const purchasedVal = getNumericState(this._hass, purchasedEntity);
+      const freeKwh = freeEntity ? getEnergyKwh(this._hass, freeEntity) : null;
+      const importKwh = importEntity ? getEnergyKwh(this._hass, importEntity) : null;
+      const consKwh = consEntity ? getEnergyKwh(this._hass, consEntity) : null;
+
+      let freePct = 0;
+      let adjustedPurchased;
+      if (freeKwh !== null && freeKwh > 0 && purchasedVal !== null) {
+        // Respect the configured daily cap_kwh attribute so over-cap import stays Purchased
+        const capAttr = freeEntity && this._hass?.states?.[freeEntity]?.attributes?.cap_kwh;
+        const capKwh = capAttr !== null && capAttr !== undefined ? Number(capAttr) : NaN;
+        const cappedFreeKwh =
+          Number.isFinite(capKwh) && capKwh > 0 ? Math.min(freeKwh, capKwh) : freeKwh;
+
+        const purchasedInt = Math.round(purchasedVal);
+        if (importKwh !== null && importKwh > 0) {
+          const freeRatio = Math.max(0, Math.min(1, cappedFreeKwh / importKwh));
+          freePct = Math.round(purchasedInt * freeRatio);
+        } else if (consKwh !== null && consKwh > 0) {
+          freePct = Math.max(0, Math.min(purchasedInt, Math.round((cappedFreeKwh / consKwh) * 100)));
+        }
+        if (freePct > 0) {
+          adjustedPurchased = Math.max(0, purchasedInt - freePct);
+        }
+      }
+
+      const items = [
         {
-          entity:
-            cfg.self_sufficient_entity ||
-            findEntity(
-              this._hass,
-              DEFAULT_ENTITIES.selfSufficientPct,
-              "_self_sufficient_percentage"
-            ),
+          entity: selfSuffEntity,
           label: cfg.self_sufficient_label || "Self-sufficient",
           fallbackLabel: "Self-sufficient",
           color: cfg.self_sufficient_color || COLORS.solar,
         },
-        {
-          entity:
-            cfg.purchased_entity ||
-            findEntity(
-              this._hass,
-              DEFAULT_ENTITIES.purchasedPct,
-              "_purchased_percentage"
-            ),
-          label: cfg.purchased_label || "Purchased",
-          fallbackLabel: "Purchased",
-          color: cfg.purchased_color || COLORS.grid,
-        },
       ];
+      if (freePct > 0) {
+        items.push({
+          entity: freeEntity,
+          label: cfg.free_energy_label || "Free energy",
+          fallbackLabel: "Free energy",
+          color: cfg.free_energy_color || COLORS.soc,
+          valueOverride: freePct,
+        });
+      }
+      items.push({
+        entity: purchasedEntity,
+        label: cfg.purchased_label || "Purchased",
+        fallbackLabel: "Purchased",
+        color: cfg.purchased_color || COLORS.grid,
+        ...(adjustedPurchased !== undefined ? { valueOverride: adjustedPurchased } : {}),
+      });
+      return items;
     }
   }
 
@@ -827,7 +926,7 @@
             entity:
               cfg.charge_entity ||
               findEntity(this._hass, DEFAULT_ENTITIES.dailyCharge, "_daily_battery_charge"),
-            color: COLORS.battery,
+            color: COLORS.soc,
             fallbackUnit: "kWh",
           },
         },
@@ -846,7 +945,7 @@
             entity:
               cfg.export_entity ||
               findEntity(this._hass, DEFAULT_ENTITIES.dailyExport, "_daily_export"),
-            color: COLORS.grid,
+            color: COLORS.gridExport,
             fallbackUnit: "kWh",
           },
         },
@@ -2028,8 +2127,30 @@
 
       const gridLabel =
         gridImportW > 20 ? "Import" : gridExportW > 20 ? "Export" : "Grid";
+      const gridColor =
+        gridImportW > 20
+          ? COLORS.grid
+          : gridExportW > 20
+            ? COLORS.gridExport
+            : COLORS.inactive;
+      const gridArrow =
+        gridExportW > 20 ? "←\u2009" : gridImportW > 20 ? "→\u2009" : "";
+      const gridValText =
+        rawGridW !== null ? `${gridArrow}${formatPower(Math.abs(gridNetW))}` : "--";
+      const solarColor = pvW > 0 ? COLORS.solar : COLORS.inactive;
       const battLabel =
         battChargeW > 20 ? "Charging" : battDischargeW > 20 ? "Discharging" : "Battery";
+      const battColor =
+        battDischargeW > 20
+          ? COLORS.battery
+          : battChargeW > 20
+            ? COLORS.soc
+            : COLORS.inactive;
+      const battArrow =
+        battDischargeW > 20 ? "↑\u2009" : battChargeW > 20 ? "↓\u2009" : "";
+      const battValText =
+        rawBattW !== null ? `${battArrow}${formatPower(Math.abs(battW))}` : "--";
+      const evColor = evW > 20 ? COLORS.ev : COLORS.inactive;
 
       const flows = this._computeFlows({
         pvW,
@@ -2087,6 +2208,21 @@
         ev: "M18.92,2C18.72,1.42 18.16,1 17.5,1H6.5C5.84,1 5.29,1.42 5.08,2L3,8V16C3,16.55 3.45,17 4,17H5C5.55,17 6,16.55 6,16V15H18V16C18,16.55 18.45,17 19,17H20C20.55,17 21,16.55 21,16V8L18.92,2M6.5,12C5.67,12 5,11.33 5,10.5C5,9.67 5.67,9 6.5,9C7.33,9 8,9.67 8,10.5C8,11.33 7.33,12 6.5,12M17.5,12C16.67,12 16,11.33 16,10.5C16,9.67 16.67,9 17.5,9C18.33,9 19,9.67 19,10.5C19,11.33 18.33,12 17.5,12M5,7L6.5,2.5H17.5L19,7H5M7,20H11V18L17,21H13V23L7,20Z",
       };
 
+      const batteryIconMarkup = (color) => {
+        const pct = soc !== null ? Math.max(0, Math.min(100, soc)) : 0;
+        const fillH = (pct / 100) * 13.2;
+        const fillY = 19.6 - fillH;
+        const fillRect =
+          soc !== null && fillH > 0.2
+            ? `<rect x="8.4" y="${fillY.toFixed(1)}" width="7.2" height="${fillH.toFixed(1)}" rx="0.6" fill="${color}" />`
+            : "";
+        return `
+          <rect x="9" y="2" width="6" height="2" rx="0.6" fill="${color}" />
+          <rect x="6.8" y="4.8" width="10.4" height="16.4" rx="1.6" fill="none" stroke="${color}" stroke-width="1.6" />
+          ${fillRect}
+        `;
+      };
+
       const node = (
         x,
         y,
@@ -2110,13 +2246,17 @@
         const ring =
           customRing ||
           `<circle r="${R}" fill="var(--card-background-color, #1e1e1e)" stroke="${color}" stroke-width="3" />`;
+        const iconSvg =
+          iconKey === "battery"
+            ? batteryIconMarkup(color)
+            : `<path d="${ICONS[iconKey]}" fill="${color}" />`;
         return `
           <g class="node" data-entity="${escapeHtml(entityId)}" transform="translate(${x}, ${y})">
             <text y="${labelY}" text-anchor="middle" class="n-lbl">${escapeHtml(label)}</text>
             ${ring}
             ${hasSub && subAbove ? `<text y="${subY}" text-anchor="middle" class="n-sub">${escapeHtml(subText)}</text>` : ""}
             <g transform="translate(${iconX}, ${iconY}) scale(${iconScale})">
-              <path d="${ICONS[iconKey]}" fill="${color}" />
+              ${iconSvg}
             </g>
             <text y="${valY}" text-anchor="middle" class="n-val" fill="${color}">${escapeHtml(valText)}</text>
             ${hasSub && !subAbove ? `<text y="${subY}" text-anchor="middle" class="n-sub">${escapeHtml(subText)}</text>` : ""}
@@ -2134,7 +2274,7 @@
               <span class="f-val">${soc !== null ? `${Math.round(soc)}%` : "--"}</span>
             </div>
             <div class="f-item" data-entity="${escapeHtml(e.status)}">
-              <span class="f-dot" style="background:${COLORS.battery}"></span>
+              <span class="f-dot" style="background:${battColor}"></span>
               <span class="f-lbl">Status</span>
               <span class="f-val">${escapeHtml(batteryStatus)}</span>
             </div>
@@ -2165,7 +2305,7 @@
                 { val: flows.pvToBatt, color: COLORS.solar },
                 { val: flows.gridToBatt, color: COLORS.grid },
               ],
-              COLORS.battery
+              COLORS.soc
             )
           : "";
 
@@ -2234,11 +2374,11 @@
           <div class="flow-wrap">
             <svg class="flow" viewBox="0 0 360 ${vbHeight}" preserveAspectRatio="xMidYMid meet" role="img" aria-label="${escapeHtml(title)}">
               ${paths.join("")}
-              ${node(180, 64, COLORS.solar, "Solar", rawPvW !== null ? formatPower(pvW) : "--", "", e.pv, "solar", true)}
-              ${node(54, 178, COLORS.grid, gridLabel, rawGridW !== null ? formatPower(Math.abs(gridNetW)) : "--", "", e.grid, "grid", false)}
+              ${node(180, 64, solarColor, "Solar", rawPvW !== null ? formatPower(pvW) : "--", "", e.pv, "solar", true)}
+              ${node(54, 178, gridColor, gridLabel, gridValText, "", e.grid, "grid", false)}
               ${node(306, 178, COLORS.home, "Home", rawHomeW !== null ? formatPower(homeW) : "--", "", e.home, "home", false, homeRing)}
-              ${hasBattery ? node(180, 282, COLORS.battery, battLabel, rawBattW !== null ? formatPower(Math.abs(battW)) : "--", soc !== null ? `${Math.round(soc)}%` : "", e.battery, "battery", false, battRing) : ""}
-              ${hasEv ? node(306, 64, COLORS.ev, "EV", formatPower(evW), evSoc !== null ? `${Math.round(evSoc)}%` : "", e.ev, "ev", true, evRing, true) : ""}
+              ${hasBattery ? node(180, 282, battColor, battLabel, battValText, soc !== null ? `${Math.round(soc)}%` : "", e.battery, "battery", false, battRing) : ""}
+              ${hasEv ? node(306, 64, evColor, "EV", formatPower(evW), evSoc !== null ? `${Math.round(evSoc)}%` : "", e.ev, "ev", true, evRing, true) : ""}
             </svg>
           </div>
           ${footerHtml}
@@ -2294,6 +2434,11 @@
           [DEFAULT_ENTITIES.totalExport, DEFAULT_ENTITIES.totalExportFallback],
           "_grid_export_safe"
         ),
+        ev_entity: findOptionalEntity(
+          hass,
+          DEFAULT_ENTITIES.totalEvCharge,
+          "_total_ev_charge_energy"
+        ),
       };
     }
 
@@ -2310,6 +2455,7 @@
                   { value: "day", label: "Day (hourly)" },
                   { value: "week", label: "Week (7 days)" },
                   { value: "month", label: "Month (30 days)" },
+                  { value: "year", label: "Year (monthly)" },
                 ],
               },
             },
@@ -2320,6 +2466,7 @@
           { name: "import_entity", selector: { entity: { domain: "sensor" } } },
           { name: "charge_entity", selector: { entity: { domain: "sensor" } } },
           { name: "export_entity", selector: { entity: { domain: "sensor" } } },
+          { name: "ev_entity", selector: { entity: { domain: "sensor" } } },
           { name: "cost_entity", selector: { entity: { domain: "sensor" } } },
           { name: "credit_entity", selector: { entity: { domain: "sensor" } } },
         ],
@@ -2333,6 +2480,7 @@
             import_entity: "Grid import total (kWh)",
             charge_entity: "Total battery charge (kWh)",
             export_entity: "Grid export total (kWh)",
+            ev_entity: "EV charge energy total (kWh, optional)",
             cost_entity: "Total electricity cost (optional)",
             credit_entity: "Total export credit (optional)",
           };
@@ -2421,13 +2569,26 @@
           key: "export",
           label: "Grid export",
           sign: -1,
-          color: COLORS.tariffOut,
+          color: COLORS.gridExport,
           entity:
             cfg.export_entity ||
             findOptionalEntity(
               this._hass,
               [DEFAULT_ENTITIES.totalExport, DEFAULT_ENTITIES.totalExportFallback],
               "_grid_export_safe"
+            ),
+        },
+        {
+          key: "ev",
+          label: "EV charge",
+          sign: -1,
+          color: COLORS.ev,
+          entity:
+            cfg.ev_entity ||
+            findOptionalEntity(
+              this._hass,
+              DEFAULT_ENTITIES.totalEvCharge,
+              "_total_ev_charge_energy"
             ),
         },
       ];
@@ -2481,9 +2642,12 @@
         } else if (this._range === "week") {
           start = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 6, 0, 0, 0, 0);
           period = "day";
-        } else {
+        } else if (this._range === "month") {
           start = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 29, 0, 0, 0, 0);
           period = "day";
+        } else {
+          start = new Date(now.getFullYear(), 0, 1, 0, 0, 0, 0);
+          period = "month";
         }
         const res = await this._hass.callWS({
           type: "recorder/statistics_during_period",
@@ -2517,6 +2681,19 @@
             values: {},
           });
         }
+      } else if (this._range === "year") {
+        const yr = now.getFullYear();
+        for (let m = 0; m < 12; m++) {
+          const dt = new Date(yr, m, 1, 0, 0, 0, 0);
+          const mon = dt.toLocaleDateString(undefined, { month: "short" });
+          buckets.push({
+            ts: dt.getTime(),
+            month: m,
+            label: `${mon} ${yr}`,
+            short: m % 2 === 0 ? mon : "",
+            values: {},
+          });
+        }
       } else {
         const days = this._range === "week" ? 7 : 30;
         const start = new Date(now.getFullYear(), now.getMonth(), now.getDate() - (days - 1), 0, 0, 0, 0);
@@ -2536,8 +2713,11 @@
           const ch = Number(r.change);
           if (!Number.isFinite(ch) || ch <= 0) continue;
           const rTs = typeof r.start === "number" ? r.start : Date.parse(r.start);
-          const idx = buckets.findIndex((b) => rTs >= b.ts && rTs < b.ts + stepMs);
-          if (idx >= 0) {
+          const idx =
+            this._range === "year"
+              ? new Date(rTs).getMonth()
+              : buckets.findIndex((b) => rTs >= b.ts && rTs < b.ts + stepMs);
+          if (idx >= 0 && idx < buckets.length) {
             buckets[idx].values[s.key] = (buckets[idx].values[s.key] || 0) + ch;
           }
         }
@@ -2672,7 +2852,7 @@
             <div class="controls">
               ${summaryHtml}
               <div class="switcher">
-                ${["day", "week", "month"]
+                ${["day", "week", "month", "year"]
                   .map(
                     (r) =>
                       `<button type="button" class="sw-btn ${this._range === r ? "active" : ""}" data-range="${r}">${r[0].toUpperCase() + r.slice(1)}</button>`
@@ -2853,14 +3033,14 @@
         : `
           <div class="grid">
             <div class="tile" data-entity="${escapeHtml(e.price)}">
-              <div class="bar" style="background:${COLORS.tariffIn}"></div>
+              <div class="bar" style="background:${COLORS.grid}"></div>
               <div>
                 <div class="lbl">Current price${pricePeriod ? ` · ${escapeHtml(pricePeriod.replace("_", " "))}` : ""}</div>
                 <div class="val">${priceVal !== null ? `${formatCurrency(priceVal, currency, 3)}<span class="u">/kWh</span>` : "--"}</div>
               </div>
             </div>
             <div class="tile" data-entity="${escapeHtml(e.fit)}">
-              <div class="bar" style="background:${COLORS.tariffOut}"></div>
+              <div class="bar" style="background:${COLORS.gridExport}"></div>
               <div>
                 <div class="lbl">Feed-in tariff${fitPeriod ? ` · ${escapeHtml(fitPeriod.replace("_", " "))}` : ""}</div>
                 <div class="val">${fitVal !== null ? `${formatCurrency(fitVal, currency, 3)}<span class="u">/kWh</span>` : "--"}</div>
@@ -3222,6 +3402,495 @@
   }
 
   /* ------------------------------------------------------------------ *
+   * Card 9: Energy Distribution (Day / Week / Month / Year / Lifetime)
+   * ------------------------------------------------------------------ */
+
+  class SungrowEnergyDistributionCard extends HTMLElement {
+    constructor() {
+      super();
+      this.attachShadow({ mode: "open" });
+      this._config = {};
+      this._hass = null;
+      this._range = "day";
+      this._stats = null;
+      this._fetching = false;
+      this._lastFetch = 0;
+    }
+
+    static getStubConfig(hass) {
+      return {
+        title: "Energy Distribution",
+        default_range: "day",
+        pv_entity: findEntity(hass, DEFAULT_ENTITIES.totalPv, "_total_pv_generation"),
+        import_entity: findEntity(
+          hass,
+          [DEFAULT_ENTITIES.totalImport, DEFAULT_ENTITIES.totalImportFallback],
+          "_grid_import_safe"
+        ),
+        export_entity: findEntity(
+          hass,
+          [DEFAULT_ENTITIES.totalExport, DEFAULT_ENTITIES.totalExportFallback],
+          "_grid_export_safe"
+        ),
+        charge_entity: findOptionalEntity(
+          hass,
+          DEFAULT_ENTITIES.totalCharge,
+          "_total_battery_charge_cumulative"
+        ),
+        discharge_entity: findOptionalEntity(
+          hass,
+          DEFAULT_ENTITIES.totalDischarge,
+          "_total_battery_discharge"
+        ),
+        ev_entity: findOptionalEntity(
+          hass,
+          DEFAULT_ENTITIES.totalEvCharge,
+          "_total_ev_charge_energy"
+        ),
+      };
+    }
+
+    static getConfigForm() {
+      return {
+        schema: [
+          { name: "title", selector: { text: {} } },
+          {
+            name: "default_range",
+            selector: {
+              select: {
+                mode: "dropdown",
+                options: [
+                  { value: "day", label: "Day" },
+                  { value: "week", label: "Week (7 days)" },
+                  { value: "month", label: "Month" },
+                  { value: "year", label: "Year" },
+                ],
+              },
+            },
+          },
+          { name: "pv_entity", selector: { entity: { domain: "sensor" } } },
+          { name: "import_entity", selector: { entity: { domain: "sensor" } } },
+          { name: "export_entity", selector: { entity: { domain: "sensor" } } },
+          { name: "charge_entity", selector: { entity: { domain: "sensor" } } },
+          { name: "discharge_entity", selector: { entity: { domain: "sensor" } } },
+          { name: "ev_entity", selector: { entity: { domain: "sensor" } } },
+        ],
+        computeLabel: (schema) => {
+          const labels = {
+            title: "Card title",
+            default_range: "Default period",
+            pv_entity: "Total PV generation (kWh)",
+            import_entity: "Grid import total (kWh)",
+            export_entity: "Grid export total (kWh)",
+            charge_entity: "Total battery charge (kWh, optional)",
+            discharge_entity: "Total battery discharge (kWh, optional)",
+            ev_entity: "EV charge energy total (kWh, optional)",
+          };
+          return labels[schema.name] || schema.name;
+        },
+      };
+    }
+
+    setConfig(config) {
+      const allowed = new Set(["day", "week", "month", "year"]);
+      this._config = { default_range: "day", ...(config || {}) };
+      this._range = allowed.has(this._config.default_range)
+        ? this._config.default_range
+        : "day";
+      this._stats = null;
+      this._lastFetch = 0;
+      this._render();
+      if (this._hass) this._fetchStats(true);
+    }
+
+    set hass(hass) {
+      const first = !this._hass;
+      this._hass = hass;
+      if (first || Date.now() - this._lastFetch > 60_000) {
+        this._fetchStats(first);
+      }
+    }
+
+    getCardSize() {
+      return 7;
+    }
+
+    getGridOptions() {
+      return { rows: 7, columns: 9, min_rows: 6, min_columns: 7 };
+    }
+
+    _resolveEntities() {
+      const cfg = this._config;
+      return {
+        pv:
+          cfg.pv_entity ||
+          findEntity(this._hass, DEFAULT_ENTITIES.totalPv, "_total_pv_generation"),
+        import:
+          cfg.import_entity ||
+          findEntity(
+            this._hass,
+            [DEFAULT_ENTITIES.totalImport, DEFAULT_ENTITIES.totalImportFallback],
+            "_grid_import_safe"
+          ),
+        export:
+          cfg.export_entity ||
+          findEntity(
+            this._hass,
+            [DEFAULT_ENTITIES.totalExport, DEFAULT_ENTITIES.totalExportFallback],
+            "_grid_export_safe"
+          ),
+        charge:
+          cfg.charge_entity ||
+          findOptionalEntity(
+            this._hass,
+            DEFAULT_ENTITIES.totalCharge,
+            "_total_battery_charge_cumulative"
+          ),
+        discharge:
+          cfg.discharge_entity ||
+          findOptionalEntity(
+            this._hass,
+            DEFAULT_ENTITIES.totalDischarge,
+            "_total_battery_discharge"
+          ),
+        ev:
+          cfg.ev_entity ||
+          findOptionalEntity(
+            this._hass,
+            DEFAULT_ENTITIES.totalEvCharge,
+            "_total_ev_charge_energy"
+          ),
+      };
+    }
+
+    async _fetchStats(force) {
+      if (!this._hass || this._fetching) return;
+      if (!force && Date.now() - this._lastFetch < 55_000) return;
+
+      const e = this._resolveEntities();
+      const statisticIds = Object.values(e).filter(Boolean);
+      if (statisticIds.length === 0) {
+        this._stats = {};
+        this._render();
+        return;
+      }
+
+      this._fetching = true;
+      try {
+        const now = new Date();
+        let start;
+        let period = "hour";
+        if (this._range === "day") {
+          start = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 0, 0, 0, 0);
+          period = "hour";
+        } else if (this._range === "week") {
+          start = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 6, 0, 0, 0, 0);
+          period = "day";
+        } else if (this._range === "month") {
+          start = new Date(now.getFullYear(), now.getMonth(), 1, 0, 0, 0, 0);
+          period = "day";
+        } else {
+          start = new Date(now.getFullYear(), 0, 1, 0, 0, 0, 0);
+          period = "month";
+        }
+
+        const res = await this._hass.callWS({
+          type: "recorder/statistics_during_period",
+          start_time: start.toISOString(),
+          end_time: now.toISOString(),
+          statistic_ids: statisticIds,
+          period,
+          types: ["change"],
+        });
+        this._stats = res || {};
+        this._lastFetch = Date.now();
+      } catch (_err) {
+        this._stats = this._stats || {};
+      } finally {
+        this._fetching = false;
+        this._render();
+      }
+    }
+
+    _periodEnergyKwh(entityId) {
+      if (!entityId) return null;
+      const rows = this._stats?.[entityId];
+      if (!rows) {
+        return this._stats ? 0 : null;
+      }
+      let sum = 0;
+      for (const r of rows) {
+        const ch = Number(r.change);
+        if (Number.isFinite(ch) && ch > 0) sum += ch;
+      }
+      const unit = String(getUnit(this._hass, entityId, "kWh")).trim().toLowerCase();
+      if (unit === "wh") return sum / 1000;
+      if (unit === "mwh") return sum * 1000;
+      return sum;
+    }
+
+    _flowPath(id, d, kwh, color, reverse = false) {
+      const active = kwh > 0.05;
+      const baseLine = `<path id="${id}" d="${d}" fill="none" stroke="${active ? color : "var(--divider-color, rgba(128,128,128,0.35))"}" stroke-width="${active ? 2.4 : 1.5}" stroke-linecap="round" opacity="${active ? 0.88 : 0.45}" />`;
+      if (!active) return baseLine;
+      const keyPoints = reverse ? "1;0" : "0;1";
+      return `${baseLine}
+        <circle r="3.8" fill="${color}">
+          <animateMotion dur="2.6s" repeatCount="indefinite" keyPoints="${keyPoints}" keyTimes="0;1" calcMode="linear">
+            <mpath href="#${id}" />
+          </animateMotion>
+        </circle>`;
+    }
+
+    _renderProportionalRing(r, segments, fallbackColor) {
+      const segs = segments.filter((s) => s.val > 0.05);
+      if (segs.length === 0) {
+        return `<circle r="${r}" fill="var(--card-background-color, #1e1e1e)" stroke="${fallbackColor}" stroke-width="3" />`;
+      }
+      const circ = 2 * Math.PI * r;
+      const segTotal = segs.reduce((acc, s) => acc + s.val, 0);
+      let offset = 0;
+      const arcs = segs
+        .map((s) => {
+          const len = (s.val / segTotal) * circ;
+          const dashOffset = -offset;
+          offset += len;
+          return `<circle r="${r}" fill="none" stroke="${s.color}" stroke-width="3.2" stroke-dasharray="${len.toFixed(2)} ${(circ - len).toFixed(2)}" stroke-dashoffset="${dashOffset.toFixed(2)}" transform="rotate(-90)" />`;
+        })
+        .join("");
+      return `<circle r="${r}" fill="var(--card-background-color, #1e1e1e)" />${arcs}`;
+    }
+
+    _render() {
+      if (!this.shadowRoot) return;
+      const title = this._config.title || "Energy Distribution";
+      const e = this._resolveEntities();
+
+      const rawPv = this._periodEnergyKwh(e.pv);
+      const rawImport = this._periodEnergyKwh(e.import);
+      const rawExport = this._periodEnergyKwh(e.export);
+      const rawCharge = e.charge ? this._periodEnergyKwh(e.charge) : null;
+      const rawDischarge = e.discharge ? this._periodEnergyKwh(e.discharge) : null;
+      const rawEv = e.ev ? this._periodEnergyKwh(e.ev) : null;
+
+      const pvKwh = Math.max(0, rawPv ?? 0);
+      const gridImportKwh = Math.max(0, rawImport ?? 0);
+      const gridExportKwh = Math.max(0, rawExport ?? 0);
+      const hasBattery = Boolean(
+        (e.charge && rawCharge !== null) || (e.discharge && rawDischarge !== null)
+      );
+      const battChargeKwh = hasBattery ? Math.max(0, rawCharge ?? 0) : 0;
+      const battDischargeKwh = hasBattery ? Math.max(0, rawDischarge ?? 0) : 0;
+      const hasEv = Boolean(e.ev && rawEv !== null);
+      const evKwh = hasEv ? Math.max(0, rawEv ?? 0) : 0;
+
+      // DC-coupled energy balance across the selected period
+      const pvToBatt = hasBattery ? Math.min(pvKwh, battChargeKwh) : 0;
+      const pvAfterBatt = Math.max(0, pvKwh - pvToBatt);
+      const pvToGrid = Math.min(pvAfterBatt, gridExportKwh);
+      const pvToHome = Math.max(0, pvAfterBatt - pvToGrid);
+      const battToGrid = hasBattery
+        ? Math.min(battDischargeKwh, Math.max(0, gridExportKwh - pvToGrid))
+        : 0;
+      const battToHome = hasBattery ? Math.max(0, battDischargeKwh - battToGrid) : 0;
+      const gridToBatt = hasBattery
+        ? Math.min(gridImportKwh, Math.max(0, battChargeKwh - pvToBatt))
+        : 0;
+      const gridToHome = Math.max(0, gridImportKwh - gridToBatt);
+      const homeKwh = Math.max(0, pvToHome + battToHome + gridToHome);
+
+      const R = 44;
+      const vbHeight = hasBattery ? 344 : 246;
+      const paths = [
+        this._flowPath("ed-pv-grid", "M 168 106 C 168 162 160 170 97 170", pvToGrid, COLORS.solar, false),
+        this._flowPath("ed-pv-home", "M 192 106 C 192 162 200 170 263 170", pvToHome, COLORS.solar, false),
+        this._flowPath("ed-grid-home", "M 98 178 L 262 178", gridToHome, COLORS.grid, false),
+      ];
+      if (hasBattery) {
+        paths.push(
+          this._flowPath("ed-pv-batt", "M 180 108 L 180 238", pvToBatt, COLORS.solar, false)
+        );
+        const gbReverse = battToGrid > gridToBatt && battToGrid > 0.05;
+        const gbKwh = gbReverse ? battToGrid : gridToBatt;
+        const gbColor = gbReverse ? COLORS.battery : COLORS.grid;
+        paths.push(
+          this._flowPath("ed-grid-batt", "M 97 186 C 160 186 168 194 168 240", gbKwh, gbColor, gbReverse)
+        );
+        paths.push(
+          this._flowPath("ed-batt-home", "M 192 240 C 192 194 200 186 263 186", battToHome, COLORS.battery, false)
+        );
+      }
+      if (hasEv) {
+        paths.push(
+          this._flowPath("ed-home-ev", "M 306 134 L 306 108", evKwh, COLORS.ev, false)
+        );
+      }
+
+      const ICONS = {
+        solar:
+          "M12,7A5,5 0 0,1 17,12A5,5 0 0,1 12,17A5,5 0 0,1 7,12A5,5 0 0,1 12,7M12,9A3,3 0 0,0 9,12A3,3 0 0,0 12,15A3,3 0 0,0 15,12A3,3 0 0,0 12,9M12,2L14.39,5.42C13.65,5.15 12.84,5 12,5C11.16,5 10.35,5.15 9.61,5.42L12,2M3.34,7L7.5,6.65C6.9,7.16 6.36,7.78 5.94,8.5C5.5,9.24 5.25,10 5.11,10.79L3.34,7M3.36,17L5.12,13.23C5.26,14 5.53,14.78 5.95,15.5C6.37,16.24 6.91,16.86 7.5,17.37L3.36,17M20.65,7L18.88,10.77C18.74,10 18.47,9.23 18.05,8.5C17.63,7.78 17.1,7.15 16.5,6.64L20.65,7M20.64,17L16.5,17.36C17.09,16.85 17.62,16.22 18.04,15.5C18.46,14.77 18.73,14 18.87,13.21L20.64,17M12,22L9.59,18.56C10.33,18.83 11.14,19 12,19C12.82,19 13.63,18.83 14.37,18.56L12,22Z",
+        grid:
+          "M8.28,5.45L6.5,4.55L7.76,2H16.23L17.5,4.55L15.72,5.44L15,4H9L8.28,5.45M18.62,8H14.09L13.3,5H10.7L9.91,8H5.38L4.1,10.55L5.89,11.44L6.62,10H9.38L8.11,15H5.5V17H7.6L6.06,22H8.15L9.14,18.75L12,20.75L14.86,18.75L15.85,22H17.94L16.4,17H18.5V15H15.89L14.62,10H17.38L18.11,11.45L19.9,10.55L18.62,8M12,18.3L9.82,16.78L10.35,15H13.65L14.18,16.78L12,18.3M10.95,13L11.45,10H12.55L13.05,13H10.95Z",
+        home: "M10,20V14H14V20H19V12H22L12,3L2,12H5V20H10Z",
+        battery:
+          "M16.67,4H15V2H9V4H7.33A1.33,1.33 0 0,0 6,5.33V20.67C6,21.4 6.6,22 7.33,22H16.67A1.33,1.33 0 0,0 18,20.67V5.33C18,4.6 17.4,4 16.67,4Z",
+        ev: "M18.92,2C18.72,1.42 18.16,1 17.5,1H6.5C5.84,1 5.29,1.42 5.08,2L3,8V16C3,16.55 3.45,17 4,17H5C5.55,17 6,16.55 6,16V15H18V16C18,16.55 18.45,17 19,17H20C20.55,17 21,16.55 21,16V8L18.92,2M6.5,12C5.67,12 5,11.33 5,10.5C5,9.67 5.67,9 6.5,9C7.33,9 8,9.67 8,10.5C8,11.33 7.33,12 6.5,12M17.5,12C16.67,12 16,11.33 16,10.5C16,9.67 16.67,9 17.5,9C18.33,9 19,9.67 19,10.5C19,11.33 18.33,12 17.5,12M5,7L6.5,2.5H17.5L19,7H5M7,20H11V18L17,21H13V23L7,20Z",
+      };
+
+      const singleNode = (x, y, color, label, valText, entityId, iconKey, labelAbove = false, customRing = "") => {
+        const labelY = labelAbove ? -51 : 59;
+        const ring =
+          customRing ||
+          `<circle r="${R}" fill="var(--card-background-color, #1e1e1e)" stroke="${color}" stroke-width="3" />`;
+        return `
+          <g class="node" data-entity="${escapeHtml(entityId)}" transform="translate(${x}, ${y})">
+            <text y="${labelY}" text-anchor="middle" class="n-lbl">${escapeHtml(label)}</text>
+            ${ring}
+            <g transform="translate(-11.4, -26) scale(0.95)">
+              <path d="${ICONS[iconKey]}" fill="${color}" />
+            </g>
+            <text y="17" text-anchor="middle" class="n-val" fill="${color}">${escapeHtml(valText)}</text>
+          </g>
+        `;
+      };
+
+      const dualNode = (x, y, color, label, line1Text, line1Color, line2Text, line2Color, entityId, iconKey) => `
+        <g class="node" data-entity="${escapeHtml(entityId)}" transform="translate(${x}, ${y})">
+          <text y="59" text-anchor="middle" class="n-lbl">${escapeHtml(label)}</text>
+          <circle r="${R}" fill="var(--card-background-color, #1e1e1e)" stroke="${color}" stroke-width="3" />
+          <g transform="translate(-10.2, -31) scale(0.85)">
+            <path d="${ICONS[iconKey]}" fill="${color}" />
+          </g>
+          <text y="8" text-anchor="middle" class="n-val-sm" fill="${line1Color}">${escapeHtml(line1Text)}</text>
+          <text y="23" text-anchor="middle" class="n-val-sm" fill="${line2Color}">${escapeHtml(line2Text)}</text>
+        </g>
+      `;
+
+      const homeRing = this._renderProportionalRing(
+        R,
+        [
+          { val: pvToHome, color: COLORS.solar },
+          { val: battToHome, color: COLORS.battery },
+          { val: gridToHome, color: COLORS.grid },
+        ],
+        COLORS.home
+      );
+
+      const ranges = [
+        { value: "day", label: "Day" },
+        { value: "week", label: "Week" },
+        { value: "month", label: "Month" },
+        { value: "year", label: "Year" },
+      ];
+
+      this.shadowRoot.innerHTML = `
+        <style>
+          :host { display: block; height: 100%; }
+          ha-card {
+            height: 100%;
+            box-sizing: border-box;
+            padding: 12px 14px 10px;
+            display: flex;
+            flex-direction: column;
+            gap: 6px;
+          }
+          .hdr {
+            flex-shrink: 0;
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 8px;
+          }
+          .title {
+            font-size: 1.05rem;
+            font-weight: 500;
+            color: var(--primary-text-color);
+            white-space: nowrap;
+            overflow: hidden;
+            text-overflow: ellipsis;
+          }
+          .range-sel {
+            appearance: none;
+            -webkit-appearance: none;
+            background: var(--secondary-background-color, rgba(128,128,128,0.12));
+            color: var(--primary-text-color);
+            border: 1px solid var(--divider-color, rgba(128,128,128,0.28));
+            border-radius: 8px;
+            padding: 3px 22px 3px 9px;
+            font: inherit;
+            font-size: 0.76rem;
+            font-weight: 500;
+            cursor: pointer;
+            background-image: linear-gradient(45deg, transparent 50%, var(--secondary-text-color) 50%), linear-gradient(135deg, var(--secondary-text-color) 50%, transparent 50%);
+            background-position: calc(100% - 11px) 50%, calc(100% - 7px) 50%;
+            background-size: 4px 4px, 4px 4px;
+            background-repeat: no-repeat;
+          }
+          .range-sel:focus { outline: none; border-color: var(--primary-color, #5B84F6); }
+          .flow-wrap {
+            flex: 1 1 auto;
+            min-height: 0;
+            overflow: hidden;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+          }
+          svg.flow {
+            width: 100%;
+            height: 100%;
+            max-width: 100%;
+            max-height: 100%;
+            display: block;
+          }
+          .node { cursor: pointer; }
+          .node:hover circle { filter: brightness(1.08); }
+          .n-val { font-size: 13px; font-weight: 700; font-variant-numeric: tabular-nums; }
+          .n-val-sm { font-size: 11px; font-weight: 700; font-variant-numeric: tabular-nums; }
+          .n-lbl { font-size: 11.5px; font-weight: 500; fill: var(--secondary-text-color); }
+        </style>
+        <ha-card>
+          <div class="hdr">
+            <div class="title">${escapeHtml(title)}</div>
+            <select class="range-sel" id="range-sel" aria-label="Time period">
+              ${ranges
+                .map(
+                  (r) =>
+                    `<option value="${r.value}" ${this._range === r.value ? "selected" : ""}>${r.label}</option>`
+                )
+                .join("")}
+            </select>
+          </div>
+          <div class="flow-wrap">
+            <svg class="flow" viewBox="0 0 360 ${vbHeight}" preserveAspectRatio="xMidYMid meet" role="img" aria-label="${escapeHtml(title)}">
+              ${paths.join("")}
+              ${singleNode(180, 64, COLORS.solar, "Solar", rawPv !== null ? formatEnergy(pvKwh) : "--", e.pv, "solar", true)}
+              ${dualNode(54, 178, COLORS.grid, "Grid", `←\u2009${rawExport !== null ? formatEnergy(gridExportKwh) : "--"}`, COLORS.gridExport, `→\u2009${rawImport !== null ? formatEnergy(gridImportKwh) : "--"}`, COLORS.grid, e.import, "grid")}
+              ${singleNode(306, 178, COLORS.home, "Home", rawPv !== null || rawImport !== null ? formatEnergy(homeKwh) : "--", e.import, "home", false, homeRing)}
+              ${hasBattery ? dualNode(180, 282, COLORS.battery, "Battery", `↓\u2009${rawCharge !== null ? formatEnergy(battChargeKwh) : "--"}`, COLORS.soc, `↑\u2009${rawDischarge !== null ? formatEnergy(battDischargeKwh) : "--"}`, COLORS.battery, e.discharge || e.charge, "battery") : ""}
+              ${hasEv ? singleNode(306, 64, COLORS.ev, "EV", formatEnergy(evKwh), e.ev, "ev", true) : ""}
+            </svg>
+          </div>
+        </ha-card>
+      `;
+
+      const sel = this.shadowRoot.getElementById("range-sel");
+      if (sel) {
+        sel.addEventListener("change", () => {
+          this._range = sel.value;
+          this._lastFetch = 0;
+          this._fetchStats(true);
+        });
+      }
+      this.shadowRoot.querySelectorAll("[data-entity]").forEach((el) => {
+        const eid = el.getAttribute("data-entity");
+        if (eid) {
+          el.addEventListener("click", () => openMoreInfo(this, eid));
+        }
+      });
+    }
+  }
+
+  /* ------------------------------------------------------------------ *
    * Register custom elements and Home Assistant card picker metadata
    * ------------------------------------------------------------------ */
 
@@ -3260,7 +3929,7 @@
       type: "sungrow-ems-energy-bar-card",
       cls: SungrowEnergyBarCard,
       name: "Sungrow EMS: Energy Bar Chart",
-      description: "Day, Week, and Month stacked energy bar chart using Home Assistant recorder statistics with optional net cost summary.",
+      description: "Day, Week, Month, and Year stacked energy bar chart using Home Assistant recorder statistics with optional net cost summary.",
     },
     {
       type: "sungrow-ems-cost-card",
@@ -3273,6 +3942,12 @@
       cls: SungrowPlannerCard,
       name: "Sungrow EMS: Overnight Planner",
       description: "Compact summary card for predicted overnight load, required SoC, exportable battery surplus, and estimated sunrise SoC.",
+    },
+    {
+      type: "sungrow-ems-energy-distribution-card",
+      cls: SungrowEnergyDistributionCard,
+      name: "Sungrow EMS: Energy Distribution",
+      description: "Period energy distribution flow diagram (Day, Week, Month, Year) for solar, grid, battery, home, and optional EV.",
     },
   ];
 

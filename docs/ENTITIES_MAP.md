@@ -15,11 +15,11 @@ Supersedes the v0.1.10 map. What changed in 0.2.0:
 
 | Install | Entities (control off) | Enabled by default |
 |---|---|---|
-| Inverter + iHM | **211** (+2 with PVOutput = 213) | 106 |
+| Inverter + iHM | **212** (+2 with PVOutput = 214) | 107 |
 | Inverter only | **152** (+2 with PVOutput = 154) | 71 |
 
-211 = 178 register sensors (101 + 31 inverter, 34 + 12 iHM) + 2 *Last successful poll* + 26 derived sensors + 3 binary sensors + 2 *Connection*.
-152 = 132 inverter register sensors + 1 poll + 16 derived (the 10 iHM-only ones are skipped) + 2 binary (no EV charger fault) + 1 connection.
+212 = 178 register sensors (101 + 31 inverter, 34 + 12 iHM) + 2 *Last successful poll* + 27 derived sensors + 3 binary sensors + 2 *Connection*.
+152 = 132 inverter register sensors + 1 poll + 16 derived (the 11 iHM-only ones are skipped) + 2 binary (no EV charger fault) + 1 connection.
 
 With **Enable free-energy window tracker** on, add 3 read-only entities on the iHM device (inverter device without an iHM): *Free energy active* (`binary_sensor`), *Free energy used* (`sensor`, kWh daily total), and *Free energy remaining* (`sensor`, kWh). Turning it off removes them from the registry again.
 
@@ -270,14 +270,15 @@ Generated from `registers.BLOCKS`. Every register belongs to exactly one block (
 | `ihm_active_power_limitation` | `sensor.sungrow_ems_ihomemanager_active_power_limitation` | Active power limitation | — | off ·diag | HR 8051 U16 | `ihm_settings` (60 s) | iHM V1.0.2 |
 | `ihm_active_power_limit_ratio` | `sensor.sungrow_ems_ihomemanager_active_power_limit_ratio` | Active power limit ratio | % | off ·diag | HR 8052 U16 ×0.1 | `ihm_settings` (60 s) | iHM V1.0.2 |
 
-## Derived sensors (26, `derived.py`)
+## Derived sensors (27, `derived.py`)
 
-Computed by `DerivedEngine` on every update of either coordinator and at local midnight. The 10 marked **iHM only** (`requires_ihm=True`) are not created without an iHM. A derived sensor is unavailable when any input is missing; inputs are never treated as 0. All are enabled by default. Option names refer to `const.py` (`CONF_*`).
+Computed by `DerivedEngine` on every update of either coordinator and at local midnight. The 11 marked **iHM only** (`requires_ihm=True`) are not created without an iHM. A derived sensor is unavailable when any input is missing; inputs are never treated as 0. All are enabled by default. Option names refer to `const.py` (`CONF_*`).
 
 | Key | Entity ID | Unit | State class | Inputs (registers / engine values) | Formula |
 |---|---|---|---|---|---|
 | `grid_import_safe` (iHM only) | `sensor.sungrow_ems_ihomemanager_grid_import_safe` | kWh | total_increasing | 8176 | `SpikeFilter`: first reading > 1 kWh is the baseline; steps 0..`spike_max_jump` (50) accepted; small backward steps ignored; larger jumps rejected until `spike_rebaseline_count` (3) consistent readings re-baseline. Restored across restarts. Attributes: `raw_reading`, `pending_outliers`, `rejected_readings`, `rebaselines` |
 | `grid_export_safe` (iHM only) | `sensor.sungrow_ems_ihomemanager_grid_export_safe` | kWh | total_increasing | 8178 | As above |
+| `ev_charge_cumulative` (iHM only) | `sensor.sungrow_ems_ihomemanager_total_ev_charge_energy` | kWh | total_increasing | 8594 | `LeftRiemann` of EV charger power (`max(8594, 0)`); intervals > 300 s (`INTEGRATION_MAX_GAP_SECONDS`) are skipped. Restored across restarts |
 | `daily_import` (iHM only) | `sensor.sungrow_ems_ihomemanager_daily_import` | kWh | total_increasing | `grid_import_safe` | `DailyMeter`: adds positive deltas, a decrease re-bases, a delta > `spike_max_jump` is skipped, resets at local midnight. Restored (value, `last_source`, `period`) |
 | `daily_export` (iHM only) | `sensor.sungrow_ems_ihomemanager_daily_export` | kWh | total_increasing | `grid_export_safe` | As above |
 | `active_import_power` (iHM only) | `sensor.sungrow_ems_ihomemanager_active_import_from_grid` | W | measurement | 8157 | 8157 × 1000 when > 0, else 0 |

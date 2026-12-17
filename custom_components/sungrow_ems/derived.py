@@ -717,6 +717,7 @@ DAILY_IMPORT = "daily_import"
 DAILY_EXPORT = "daily_export"
 BATTERY_CHARGE_CUMULATIVE = "battery_charge_cumulative"
 DAILY_BATTERY_CHARGE_TOTAL = "daily_battery_charge_total"
+EV_CHARGE_CUMULATIVE = "ev_charge_cumulative"
 
 
 class DerivedEngine:
@@ -762,6 +763,7 @@ class DerivedEngine:
         self.daily_export = DailyMeter(max_delta=max_jump)
         self.charge_cumulative = LeftRiemann(max_gap=INTEGRATION_MAX_GAP_SECONDS)
         self.daily_charge_total = DailyMeter(max_delta=max_jump)
+        self.ev_charge_cumulative = LeftRiemann(max_gap=INTEGRATION_MAX_GAP_SECONDS)
         self.battery_average = PowerAverager(window=BATTERY_POWER_AVERAGE_SECONDS)
         self._battery_status: str | None = None
 
@@ -944,6 +946,13 @@ class DerivedEngine:
         ):
             self.charge_cumulative.update(charging_w, now)
 
+        ev_w = _f(ihm.get("ihm_ev_charger_power"))
+        ev_charging_w = None if ev_w is None else max(ev_w, 0.0)
+        if EV_CHARGE_CUMULATIVE in ready and (
+            trigger is Device.IHM or newly_ready == EV_CHARGE_CUMULATIVE
+        ):
+            self.ev_charge_cumulative.update(ev_charging_w, now)
+
         # Start the average again whenever the battery changes direction, so
         # the time estimates never mix charging and discharging samples.
         if trigger is Device.INVERTER or self._battery_status is None:
@@ -993,6 +1002,8 @@ class DerivedEngine:
                 return self.daily_export.value if self.daily_export.period else None
             case "battery_charge_cumulative":
                 return self.charge_cumulative.value
+            case "ev_charge_cumulative":
+                return self.ev_charge_cumulative.value
             case "daily_battery_charge_total":
                 return (
                     self.daily_charge_total.value
@@ -1056,6 +1067,16 @@ DERIVED_SENSORS: tuple[SungrowDerivedSensorEntityDescription, ...] = (
         requires_ihm=True,
         state_class=SensorStateClass.TOTAL_INCREASING,
         icon="mdi:transmission-tower-export",
+        **_ENERGY,
+    ),
+    SungrowDerivedSensorEntityDescription(
+        key=EV_CHARGE_CUMULATIVE,
+        name="Total EV charge energy",
+        device=Device.IHM,
+        kind="integral",
+        requires_ihm=True,
+        state_class=SensorStateClass.TOTAL_INCREASING,
+        icon="mdi:ev-station",
         **_ENERGY,
     ),
     SungrowDerivedSensorEntityDescription(
@@ -1574,6 +1595,7 @@ def async_build_derived_sensors(
         DAILY_EXPORT: engine.daily_export,
         BATTERY_CHARGE_CUMULATIVE: engine.charge_cumulative,
         DAILY_BATTERY_CHARGE_TOTAL: engine.daily_charge_total,
+        EV_CHARGE_CUMULATIVE: engine.ev_charge_cumulative,
     }
 
     entities: list[SensorEntity] = []
