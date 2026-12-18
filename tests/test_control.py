@@ -496,3 +496,175 @@ async def test_ihm_compulsory_caps_power_by_8151_when_8149_missing(
             {"target_soc": 90, "power_kw": 8.0},
             blocking=True,
         )
+
+
+async def test_force_discharge_reaches_target_and_restores(
+    hass: HomeAssistant, inverter: FakeDevice, ihm: FakeDevice
+) -> None:
+    """Forced discharge writes 8026 power, 8025=0xBB, 8024=5 and restores on target."""
+    entry = _entry()
+    await _setup(hass, entry)
+    response = await hass.services.async_call(
+        DOMAIN,
+        "force_discharge_start",
+        {"target_soc": 50},
+        blocking=True,
+        return_response=True,
+    )
+    assert response["direction"] == "discharge"
+    assert response["method"] == "ihm_compulsory"
+    assert response["power_kw"] == 10.0  # iHM upper limit 8149
+    assert response["previous_settings"] == {
+        "ihm_charge_power": 0,
+        "ihm_charge_command": 0xAA,
+        "ihm_ems_mode": 1,
+    }
+    # Power, then 0xBB discharge command, then Compulsory mode (5).
+    assert _writes(ihm) == [(8026, [100, 0]), (8025, [0xBB]), (8024, [5])]
+    state = hass.states.get(FC_STATE)
+    assert state.state == "discharging"
+    assert state.attributes["direction"] == "discharge"
+    assert hass.states.get(EMS_MODE).state == "Forced mode"
+
+    # EMS mode select and a second forced charge are refused while discharging.
+    with pytest.raises(ServiceValidationError):
+        await hass.services.async_call(
+            "select",
+            "select_option",
+            {"entity_id": EMS_MODE, "option": "Self-consumption"},
+            blocking=True,
+        )
+    with pytest.raises(ServiceValidationError, match="already running"):
+        await hass.services.async_call(
+            DOMAIN, "force_charge_start", {"target_soc": 90}, blocking=True
+        )
+
+    inverter.set("mb_battery_soc", 500)  # 50.0 % -> reached
+    await _poll(hass, entry)
+    await hass.async_block_till_done()
+    assert hass.states.get(FC_STATE).state == "target_reached"
+    # Restore in reverse order: mode first, then command, then power.
+    assert _writes(ihm)[3:] == [(8024, [1]), (8025, [0xAA]), (8026, [0, 0])]
+    attrs = hass.states.get(FC_STATE).attributes
+    assert attrs["direction"] == "discharge"
+    assert attrs["reason"].startswith("SoC")
+
+
+async def test_force_discharge_guardrails_and_cancel(
+    hass: HomeAssistant, inverter: FakeDevice, ihm: FakeDevice, clock: Clock
+) -> None:
+    """Discharge enforces max(Min SoC, reserve) floor, VPP refusal, cancel and HA stop."""
+    inverter.set("mb_backup_reserve_soc", 15)  # higher than Min SoC 5 %
+    entry = _entry()
+    await _setup(hass, entry)
+
+    # Below Backup reserve (15 %): refused before any write.
+    with pytest.raises(ServiceValidationError, match="at least 15 %"):
+        await hass.services.async_call(
+            DOMAIN, "force_discharge_start", {"target_soc": 10}, blocking=True
+        )
+    # Already at or below target (SoC is 65.5 %): refused.
+    with pytest.raises(ServiceValidationError, match="already at"):
+        await hass.services.async_call(
+            DOMAIN, "force_discharge_start", {"target_soc": 70}, blocking=True
+        )
+    # inverter_compulsory is refused behind an iHM.
+    with pytest.raises(ServiceValidationError, match="iHomeManager"):
+        await hass.services.async_call(
+            DOMAIN,
+            "force_discharge_start",
+            {"target_soc": 40, "method": "inverter_compulsory"},
+            blocking=True,
+        )
+    assert ihm.writes == []
+
+    # VPP mode (8024 == 4): refused.
+    ihm.set("ihm_ems_mode", 4)
+    with pytest.raises(ServiceValidationError, match="VPP"):
+        await hass.services.async_call(
+            DOMAIN, "force_discharge_start", {"target_soc": 40}, blocking=True
+        )
+    ihm.set("ihm_ems_mode", 1)
+
+    # force_discharge_cancel refuses while a forced charge is running.
+    await hass.services.async_call(
+        DOMAIN, "force_charge_start", {"target_soc": 80, "power_kw": 5}, blocking=True
+    )
+    with pytest.raises(ServiceValidationError, match="no forced discharge"):
+        await hass.services.async_call(
+            DOMAIN, "force_discharge_cancel", {}, blocking=True
+        )
+    assert hass.states.get(FC_STATE).state == "charging"
+    await hass.services.async_call(DOMAIN, "force_charge_cancel", {}, blocking=True)
+
+    # Start a forced discharge and cancel with force_discharge_cancel.
+    clock.t += 60
+    await hass.services.async_call(
+        DOMAIN,
+        "force_discharge_start",
+        {"target_soc": 40, "power_kw": 5},
+        blocking=True,
+    )
+    assert hass.states.get(FC_STATE).state == "discharging"
+    await hass.services.async_call(DOMAIN, "force_discharge_cancel", {}, blocking=True)
+    assert hass.states.get(FC_STATE).state == "aborted"
+    assert hass.states.get(FC_STATE).attributes["reason"] == "cancelled"
+    assert ihm.words["holding"][8024] == 1
+    assert ihm.words["holding"][8025] == 0xAA
+
+    # HA stop restores an active forced discharge.
+    clock.t += 60
+    await hass.services.async_call(
+        DOMAIN,
+        "force_discharge_start",
+        {"target_soc": 40, "power_kw": 5},
+        blocking=True,
+    )
+    assert ihm.words["holding"][8024] == 5
+    assert ihm.words["holding"][8025] == 0xBB
+    hass.bus.async_fire(EVENT_HOMEASSISTANT_STOP)
+    await hass.async_block_till_done()
+    assert ihm.words["holding"][8024] == 1
+    assert ihm.words["holding"][8025] == 0xAA
+
+
+async def test_force_discharge_restored_after_crash(
+    hass: HomeAssistant, hass_storage: dict[str, Any], ihm: FakeDevice
+) -> None:
+    """HA restarting mid-discharge restores previous settings."""
+    entry = _entry()
+    entry.add_to_hass(hass)
+    ihm.set("ihm_ems_mode", 5)
+    ihm.set("ihm_charge_discharge_command", 0xBB)
+    ihm.set("ihm_charge_discharge_power", 50)
+    hass_storage[f"{DOMAIN}.force_charge.{entry.entry_id}"] = {
+        "version": 1,
+        "minor_version": 1,
+        "key": f"{DOMAIN}.force_charge.{entry.entry_id}",
+        "data": {
+            "session": {
+                "direction": "discharge",
+                "method": "ihm_compulsory",
+                "target_soc": 40,
+                "power_kw": 5.0,
+                "started": "2026-12-18T08:00:00+00:00",
+                "deadline": "2026-12-18T10:00:00+00:00",
+                "start_soc": 80.0,
+                "previous": {
+                    "ihm_charge_power": 0,
+                    "ihm_charge_command": 0xAA,
+                    "ihm_ems_mode": 1,
+                },
+                "applied": ["ihm_charge_power", "ihm_charge_command", "ihm_ems_mode"],
+            }
+        },
+    }
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    assert ihm.words["holding"][8024] == 1
+    assert ihm.words["holding"][8025] == 0xAA
+    assert ihm.words["holding"][8026] == 0
+    state = hass.states.get(FC_STATE)
+    assert state.state == "aborted"
+    assert state.attributes["reason"] == "restart"
+    assert state.attributes["direction"] == "discharge"

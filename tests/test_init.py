@@ -187,6 +187,8 @@ async def test_control_off_never_writes(
         "set_backup_reserve",
         "force_charge_start",
         "force_charge_cancel",
+        "force_discharge_start",
+        "force_discharge_cancel",
     }
     with pytest.raises(ServiceValidationError):
         await hass.services.async_call(
@@ -195,6 +197,10 @@ async def test_control_off_never_writes(
     with pytest.raises(ServiceValidationError):
         await hass.services.async_call(
             DOMAIN, "force_charge_start", {"target_soc": 80}, blocking=True
+        )
+    with pytest.raises(ServiceValidationError):
+        await hass.services.async_call(
+            DOMAIN, "force_discharge_start", {"target_soc": 40}, blocking=True
         )
     assert inverter.functions() <= allowed
     assert ihm.functions() <= allowed

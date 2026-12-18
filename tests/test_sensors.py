@@ -115,7 +115,13 @@ def test_translations_match_strings() -> None:
         "Off by default"
         in (data["options"]["step"]["init"]["data_description"]["control_enabled"])
     )
-    for action in ("set_backup_reserve", "force_charge_start", "force_charge_cancel"):
+    for action in (
+        "set_backup_reserve",
+        "force_charge_start",
+        "force_charge_cancel",
+        "force_discharge_start",
+        "force_discharge_cancel",
+    ):
         assert action in data["services"]
 
 

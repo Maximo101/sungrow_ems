@@ -327,8 +327,10 @@ _TARGETS: Final[tuple[WriteTarget, ...]] = (
         device=WriteDevice.INVERTER,
         address=13051,
         dtype=DataType.U16,
-        allowed=frozenset({0xAA, 0xCC}),
+        allowed=frozenset({0xAA, 0xBB, 0xCC}),
         read_key="mb_charge_discharge_command",
+        note="0xAA charge, 0xBB discharge, 0xCC stop. No-iHM sites only; "
+        "written through ForceChargeManager.",
     ),
     WriteTarget(
         key="inverter_charge_power",
@@ -358,9 +360,10 @@ _TARGETS: Final[tuple[WriteTarget, ...]] = (
         device=WriteDevice.IHM,
         address=8025,
         dtype=DataType.U16,
-        allowed=frozenset({0xAA, 0xCC}),
+        allowed=frozenset({0xAA, 0xBB, 0xCC}),
         read_key="ihm_charge_discharge_command",
-        note="0xBB (discharge) deliberately not allowed yet.",
+        note="0xAA charge, 0xBB discharge, 0xCC stop. Written only through "
+        "ForceChargeManager.",
     ),
     WriteTarget(
         key="ihm_charge_power",

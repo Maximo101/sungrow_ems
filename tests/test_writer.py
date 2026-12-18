@@ -222,6 +222,7 @@ async def test_inverter_ems_writes_refused_behind_ihm(setup) -> None:
     for key, val in (
         ("inverter_ems_mode", 2),
         ("inverter_charge_command", 0xAA),
+        ("inverter_charge_command", 0xBB),
         ("inverter_charge_power", 5000),
     ):
         with pytest.raises(WriteRefused) as err:
@@ -229,7 +230,11 @@ async def test_inverter_ems_writes_refused_behind_ihm(setup) -> None:
         assert err.value.reason == "ihm_owns_inverter"
     assert inv.writes == []
 
-    # Without an iHM endpoint, inverter EMS writes are allowed.
+    # iHM 8025 accepts 0xBB (discharge) through SafeWriter.
+    res_ihm = await writer.async_write("ihm_charge_command", 0xBB)
+    assert res_ihm.verified
+
+    # Without an iHM endpoint, inverter EMS writes (incl. 0xBB) are allowed.
     no_ihm = SafeWriter(
         {WriteDevice.INVERTER: Endpoint(inv, 1)},
         profile=lambda: profile_for(0xD1B),
@@ -238,3 +243,5 @@ async def test_inverter_ems_writes_refused_behind_ihm(setup) -> None:
     )
     res = await no_ihm.async_write("inverter_ems_mode", 2)
     assert res.verified
+    res_cmd = await no_ihm.async_write("inverter_charge_command", 0xBB)
+    assert res_cmd.verified

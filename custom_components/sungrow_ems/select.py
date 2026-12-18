@@ -128,7 +128,7 @@ class CodeSelect(SungrowEmsEntity, SelectEntity):
                 translation_domain=DOMAIN,
                 translation_key="force_charge_invalid",
                 translation_placeholders={
-                    "error": "a forced charge controls the EMS mode; cancel it first"
+                    "error": "a forced charge or discharge controls the EMS mode; cancel it first"
                 },
             )
         await self._controller.async_write(self._write_key, code)

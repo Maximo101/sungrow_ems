@@ -93,6 +93,8 @@ from .const import (
     RECONNECT_BACKOFF_MAX,
     SERVICE_FORCE_CHARGE_CANCEL,
     SERVICE_FORCE_CHARGE_START,
+    SERVICE_FORCE_DISCHARGE_CANCEL,
+    SERVICE_FORCE_DISCHARGE_START,
     SERVICE_PVOUTPUT_PUSH_NOW,
     SERVICE_SET_BACKUP_RESERVE,
     UNIQUE_ID_SUFFIX,
@@ -106,7 +108,7 @@ from .coordinator import (
     get_option,
 )
 from .derived import DerivedEngine
-from .force_charge import Method
+from .force_charge import Direction, Method
 from .free_energy import FreeEnergySettings, FreeEnergyTracker
 from .frontend import async_register_frontend
 from .modbus import SungrowModbusHub
@@ -141,6 +143,24 @@ _FORCE_START_SCHEMA = vol.Schema(
             vol.Range(min=MIN_FORCE_CHARGE_TIMEOUT, max=MAX_FORCE_CHARGE_TIMEOUT),
         ),
         vol.Optional(ATTR_METHOD): vol.In([str(m) for m in Method]),
+    }
+)
+_FORCE_DISCHARGE_START_SCHEMA = vol.Schema(
+    {
+        vol.Optional(ATTR_CONFIG_ENTRY_ID): cv.string,
+        vol.Required(ATTR_TARGET_SOC): vol.All(
+            vol.Coerce(float), vol.Range(min=0, max=99)
+        ),
+        vol.Optional(ATTR_POWER_KW): vol.All(
+            vol.Coerce(float), vol.Range(min=0.1, max=50)
+        ),
+        vol.Optional(ATTR_TIMEOUT_MINUTES): vol.All(
+            vol.Coerce(int),
+            vol.Range(min=MIN_FORCE_CHARGE_TIMEOUT, max=MAX_FORCE_CHARGE_TIMEOUT),
+        ),
+        vol.Optional(ATTR_METHOD): vol.In(
+            [str(Method.IHM_COMPULSORY), str(Method.INVERTER_COMPULSORY)]
+        ),
     }
 )
 _FORCE_CANCEL_SCHEMA = vol.Schema({vol.Optional(ATTR_CONFIG_ENTRY_ID): cv.string})
@@ -277,6 +297,7 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
         if not call.return_response:
             return None
         return {
+            "direction": session.direction,
             "method": session.method,
             "target_soc": session.target_soc,
             "power_kw": session.power_kw,
@@ -286,6 +307,30 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
 
     async def _async_force_cancel(call: ServiceCall) -> None:
         await _controllers(call)[0].force_charge.async_cancel()
+
+    async def _async_force_discharge_start(call: ServiceCall) -> ServiceResponse:
+        controller = _controllers(call)[0]
+        session = await controller.force_charge.async_start_discharge(
+            float(call.data[ATTR_TARGET_SOC]),
+            power_kw=call.data.get(ATTR_POWER_KW),
+            timeout_minutes=call.data.get(ATTR_TIMEOUT_MINUTES),
+            method=call.data.get(ATTR_METHOD),
+        )
+        if not call.return_response:
+            return None
+        return {
+            "direction": session.direction,
+            "method": session.method,
+            "target_soc": session.target_soc,
+            "power_kw": session.power_kw,
+            "deadline": session.deadline,
+            "previous_settings": dict(session.previous),
+        }
+
+    async def _async_force_discharge_cancel(call: ServiceCall) -> None:
+        await _controllers(call)[0].force_charge.async_cancel(
+            direction=Direction.DISCHARGE
+        )
 
     hass.services.async_register(
         DOMAIN,
@@ -304,6 +349,19 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
         DOMAIN,
         SERVICE_FORCE_CHARGE_CANCEL,
         _async_force_cancel,
+        schema=_FORCE_CANCEL_SCHEMA,
+    )
+    hass.services.async_register(
+        DOMAIN,
+        SERVICE_FORCE_DISCHARGE_START,
+        _async_force_discharge_start,
+        schema=_FORCE_DISCHARGE_START_SCHEMA,
+        supports_response=SupportsResponse.OPTIONAL,
+    )
+    hass.services.async_register(
+        DOMAIN,
+        SERVICE_FORCE_DISCHARGE_CANCEL,
+        _async_force_discharge_cancel,
         schema=_FORCE_CANCEL_SCHEMA,
     )
     await async_register_frontend(hass)

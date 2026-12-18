@@ -467,7 +467,7 @@
       "message": "Write failed: {error}"
     },
     "force_charge_invalid": {
-      "message": "Forced charge: {error}"
+      "message": "Forced charge/discharge: {error}"
     },
     "control_not_enabled": {
       "message": "Control is not enabled for any loaded Sungrow EMS entry (or not for the one given). Turn on Enable control in the integration options."
@@ -529,7 +529,43 @@
     },
     "force_charge_cancel": {
       "name": "Cancel forced charge",
-      "description": "Stops a running forced charge and restores the previous settings.",
+      "description": "Stops a running forced charge or discharge and restores the previous settings.",
+      "fields": {
+        "config_entry_id": {
+          "name": "Config entry",
+          "description": "The Sungrow EMS entry. Only needed when more than one has control enabled."
+        }
+      }
+    },
+    "force_discharge_start": {
+      "name": "Start forced discharge",
+      "description": "Discharges the battery down to a target SoC, then restores the previous energy management settings. Ends on the target, on the time limit, on cancel and when Home Assistant stops. Refuses targets below Min SoC or Backup reserve. Needs Enable control.",
+      "fields": {
+        "config_entry_id": {
+          "name": "Config entry",
+          "description": "The Sungrow EMS entry. Only needed when more than one has control enabled."
+        },
+        "target_soc": {
+          "name": "Target SoC",
+          "description": "Stop when the battery drops to this level (%). Must be at least the higher of Min SoC and Backup reserve."
+        },
+        "power_kw": {
+          "name": "Discharge power",
+          "description": "Discharge power in kW (iHM or inverter Compulsory mode). Default with an iHomeManager: its charge/discharge upper limit (register 8149). Without one: the inverter's battery converter rated power (register 5628); give a value if that reads 0."
+        },
+        "timeout_minutes": {
+          "name": "Time limit",
+          "description": "Stop after this many minutes even if the target is not reached. Default: the option."
+        },
+        "method": {
+          "name": "Method",
+          "description": "ihm_compulsory (iHM Forced mode, default with an iHM) or inverter_compulsory (no iHM only)."
+        }
+      }
+    },
+    "force_discharge_cancel": {
+      "name": "Cancel forced discharge",
+      "description": "Stops a running forced discharge and restores the previous settings.",
       "fields": {
         "config_entry_id": {
           "name": "Config entry",

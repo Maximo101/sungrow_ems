@@ -372,15 +372,15 @@ Created only while **Enable control** is on (options → *Enable control (advanc
 | `ihm_ems_mode_control` | `select.sungrow_ems_ihomemanager_energy_management_mode` | select | config | iHM HR 8024 U16 (`ihm_ems_mode`) | `ihm_ems_mode` | Self-consumption (1), Forced mode (5) | iHM only. AI mode / Time plan have no documented code and show as `unknown` with `raw_code` and `raw_hex` attributes; VPP (4) is never offered |
 | `ihm_charger_mode_control` | `select.sungrow_ems_ihomemanager_ev_charger_mode` | select | config | iHM HR 8048 U16 (`ihm_charger_mode`, evidence FIELD) | `ihm_charger_mode` | Fast charging (0xA4), ECO & fast charging (0xA5), ECO & economic charging (0xA6), Time plan (0xA7, needs *Allow unverified writes*) | iHM only |
 | `ac22_charge_current_control` | `number.sungrow_ems_ihomemanager_ev_charge_current` | number (box, step 0.1 A) | — | AC22 HR 21203 U16 ×0.1 A (`ac22_charge_current`, cooldown 15 s, 200/day, **unverified**) | read directly from the AC22 every 300 s | 6.0 A … rated current IR 21263 (fallback 32 A) | Created when an AC22 unit ID is set (`ac22_unit` > 0); writes also need *Allow unverified writes*. Reached on the inverter's WiNet-S socket with the AC22's unit ID. Attached to the iHM device when there is one; without an iHM it is `number.sungrow_ems_inverter_ev_charge_current` on the inverter device. No entity category (unlike the other controls). Attributes `rated_current`, `unit_id`, `approx_power_w`, `verified` |
-| `force_charge_state` | `sensor.sungrow_ems_ihomemanager_force_charge_state` (inverter device without an iHM: `sensor.sungrow_ems_inverter_force_charge_state`) | sensor (enum) | diagnostic | — | local state machine | `idle` / `charging` / `target_reached` / `aborted` | Always available. Attributes: `reason`, `ended`, and while/after a session `method`, `target_soc`, `power_kw`, `started`, `deadline`, `start_soc`, `previous_settings`, `restore_pending` |
+| `force_charge_state` | `sensor.sungrow_ems_ihomemanager_force_charge_state` (inverter device without an iHM: `sensor.sungrow_ems_inverter_force_charge_state`) | sensor (enum) | diagnostic | — | local state machine | `idle` / `charging` / `discharging` / `target_reached` / `aborted` | Always available. Attributes: `reason`, `ended`, and while/after a session `direction` (`charge` / `discharge`), `method`, `target_soc`, `power_kw`, `started`, `deadline`, `start_soc`, `previous_settings`, `restore_pending` |
 
-Forced charge (actions `force_charge_start` / `force_charge_cancel`, `force_charge.py`) writes, depending on `method`:
+Forced charge / discharge (actions `force_charge_start` / `force_charge_cancel` and `force_discharge_start` / `force_discharge_cancel`, `force_charge.py`) writes, depending on `method`:
 
 | Method | Registers written (in order) | Restore (reverse, mode first) | Availability |
 |---|---|---|---|
-| `ihm_compulsory` (default with an iHM) | iHM 8026 power (U32 ×0.1 kW, FC16) → 8025 = 0xAA → 8024 = 5 | previous 8024, 8025, 8026 | iHM configured |
-| `inverter_compulsory` | inverter 13052 power (W) → 13051 = 0xAA → 13050 = 2 | previous 13050, 13051, 13052 | **no iHM only** (behind an iHM the iHM owns the inverter, 13050 reads 3) |
-| `reserve` | inverter 13100 = target | previous 13100 | any; the inverter itself charges up to the reserve on grid |
+| `ihm_compulsory` (default with an iHM) | iHM 8026 power (U32 ×0.1 kW, FC16) → 8025 = 0xAA (charge) or 0xBB (discharge) → 8024 = 5 | previous 8024, 8025, 8026 | iHM configured |
+| `inverter_compulsory` | inverter 13052 power (W) → 13051 = 0xAA (charge) or 0xBB (discharge) → 13050 = 2 | previous 13050, 13051, 13052 | **no iHM only** (behind an iHM the iHM owns the inverter, 13050 reads 3) |
+| `reserve` | inverter 13100 = target | previous 13100 | forced charge only; the inverter itself charges up to the reserve on grid |
 
 ## Registers marked unverified (3)
 

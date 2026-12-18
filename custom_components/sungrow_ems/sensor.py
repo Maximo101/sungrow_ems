@@ -481,16 +481,15 @@ class PVOutputDonationStatusSensor(SungrowNamedEntity, SensorEntity):
 
 
 class ForceChargeStateSensor(SungrowNamedEntity, SensorEntity):
-    """State of the force-charge state machine (control only).
+    """State of the forced charge/discharge state machine (control only).
 
-    idle / charging / target_reached / aborted, with the session (method,
-    target, power, previous settings, deadline) and the reason it ended in
-    the attributes.
+    idle / charging / discharging / target_reached / aborted, with the session
+    (direction, method, target, power, previous settings, deadline) and the
+    reason it ended in the attributes.
     """
 
     _attr_device_class = SensorDeviceClass.ENUM
     _attr_entity_category = EntityCategory.DIAGNOSTIC
-    _attr_icon = "mdi:battery-charging-high"
     _attr_should_poll = False
 
     def __init__(
@@ -503,6 +502,12 @@ class ForceChargeStateSensor(SungrowNamedEntity, SensorEntity):
         self._attr_device_info = coordinator.device_info
         self._set_names(coordinator.device, "Force charge state")
         self._attr_options = [str(s) for s in ForceChargeState]
+
+    @property
+    def icon(self) -> str:
+        if self._controller.force_charge.state is ForceChargeState.DISCHARGING:
+            return "mdi:battery-arrow-down-outline"
+        return "mdi:battery-charging-high"
 
     @property
     def available(self) -> bool:
