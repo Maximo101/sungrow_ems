@@ -20,7 +20,7 @@ A **100 % local** Home Assistant integration for Sungrow hybrid inverters and th
 
 ## What's new - Latest
 
-- **v0.2.5 — Marketplace Official release:** official Home Assistant Marketplace / HACS release (HACS & Hassfest CI validation, Marketplace `energy` category and compliant brand assets), plus updated built-in cards (*Energy Distribution*, redesigned *Live Power Flow*, *Daily Overview*, *Self Sufficiency* free-energy slice, *Energy Breakdown* Year view & EV series), *Total EV charge energy* sensor, and three-phase SH20T polish.
+- **v0.2.5 — Marketplace Official release:** official Home Assistant Marketplace / HACS release (HACS & Hassfest CI validation, Marketplace `energy` category and compliant brand assets), plus updated built-in cards (*Energy Distribution*, *Free Energy Window*, redesigned *Live Power Flow*, *Daily Overview*, *Self Sufficiency* free-energy slice, *Energy Breakdown* Year view & EV series), *Total EV charge energy* sensor, and three-phase SH20T polish.
 - **v0.2.4 — Optional battery & overnight load planner + Overnight Planner card:** learns hourly house load (excluding EV charging), optionally integrates external solar forecast entities (such as Solcast PV Forecast) with local self-calibration, and exposes *Predicted overnight load*, *Required overnight SoC*, *Exportable battery surplus*, *Exportable surplus SoC* and *Estimated sunrise SoC* plus a new built-in *Overnight Planner* card.
 
 Full release history is in the [CHANGELOG](CHANGELOG.md).
@@ -116,7 +116,7 @@ Sungrow EMS also includes built-in dashboard cards — including an **Electricit
 
 ### Built-in dashboard cards
 
-Sungrow EMS bundles nine self-contained Lovelace cards with no external dependencies (no ApexCharts or separate HACS frontend install required). They register automatically on startup with a visual editor and entity auto-detection:
+Sungrow EMS bundles ten self-contained Lovelace cards with no external dependencies (no ApexCharts or separate HACS frontend install required). They register automatically on startup with a visual editor and entity auto-detection:
 
 | Card | Type | Purpose |
 |---|---|---|
@@ -129,6 +129,7 @@ Sungrow EMS bundles nine self-contained Lovelace cards with no external dependen
 | **Sungrow EMS: Energy Bar Chart** | `custom:sungrow-ems-energy-bar-card` | Day / Week / Month / Year stacked energy bars using HA recorder statistics (Solar, Battery, Grid, optional EV charge) with optional kWh and net cost pills |
 | **Sungrow EMS: Electricity Cost** | `custom:sungrow-ems-cost-card` | Compact summary of live import price, feed-in tariff, net cost today (with supply charge) and yesterday's net cost |
 | **Sungrow EMS: Overnight Planner** | `custom:sungrow-ems-planner-card` | Compact summary of predicted overnight load, required SoC, exportable battery surplus, and estimated sunrise SoC |
+| **Sungrow EMS: Free Energy Window** | `custom:sungrow-ems-free-energy-card` | Compact free-energy / capped off-peak window card showing cap progress, used/remaining kWh, live active consumption, grid import, and estimated time to cap |
 
 **How to add them:** open your dashboard, click **Edit Dashboard → Add Card**, and search for **`sungrow`**:
 
@@ -154,7 +155,7 @@ Sungrow EMS bundles nine self-contained Lovelace cards with no external dependen
 
 - **100 % local Modbus TCP.** Talks directly to your Sungrow inverter (WiNet-S / LAN) and optional iHomeManager with fast 10 s polling, independent per-device coordinators, sentinel filtering and resilient reconnects.
 - **Ready-made energy & battery tracking (no YAML).** Spike-filtered grid meters for the Energy dashboard, daily consumption, self-sufficiency, PV split percentages, battery status, usable energy, and time-to-full / time-to-empty estimates.
-- **Built-in dashboard cards.** Nine zero-dependency Lovelace cards (Live Power Flow, Energy Distribution, Daily Overview, Solar Distribution, Self Sufficiency, Energy Analysis, Energy Bar Chart, Electricity Cost, and Overnight Planner) with visual editors and auto-detection.
+- **Built-in dashboard cards.** Ten zero-dependency Lovelace cards (Live Power Flow, Energy Distribution, Daily Overview, Solar Distribution, Self Sufficiency, Energy Analysis, Energy Bar Chart, Electricity Cost, Overnight Planner, and Free Energy Window) with visual editors and auto-detection.
 - **Optional battery & overnight load planner.** Learns hourly household consumption (excluding EV charging), optionally reads external solar forecast entities (e.g. Solcast PV Forecast) with local self-calibration, and calculates required overnight SoC, exportable battery surplus, and estimated sunrise SoC.
 - **Optional electricity pricing & FiT.** Local time-of-use import tariffs, feed-in tariffs, capped free/peak windows, daily supply charge, net cost today/yesterday, and cumulative cost/credit statistics in Home Assistant's currency.
 - **Optional free-energy window tracker.** Track grid import inside a daily free-energy or capped off-peak window with *Free energy active*, *Used* and *Remaining* entities.

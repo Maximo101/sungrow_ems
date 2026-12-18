@@ -54,7 +54,7 @@ async def test_frontend_registers_static_path_and_extra_js_once(
 
 
 def test_cards_bundle_defines_all_cards_and_valid_entity_ids() -> None:
-    """The JS bundle exists, registers all nine cards, and references real entities."""
+    """The JS bundle exists, registers all ten cards, and references real entities."""
     assert frontend.CARDS_FILE.is_file()
     source = frontend.CARDS_FILE.read_text(encoding="utf-8")
 
@@ -68,6 +68,7 @@ def test_cards_bundle_defines_all_cards_and_valid_entity_ids() -> None:
         "sungrow-ems-cost-card",
         "sungrow-ems-planner-card",
         "sungrow-ems-energy-distribution-card",
+        "sungrow-ems-free-energy-card",
     )
     for card_type in expected_cards:
         assert f'type: "{card_type}"' in source
@@ -78,6 +79,10 @@ def test_cards_bundle_defines_all_cards_and_valid_entity_ids() -> None:
     # Self Sufficiency exposes optional free-energy breakdown; Energy Bar Chart exposes EV total.
     assert 'name: "free_energy_entity"' in source
     assert 'name: "ev_entity"' in source
+    # Free Energy Window exposes active consumption, grid import and warning threshold.
+    assert 'name: "consumption_entity"' in source
+    assert 'name: "grid_import_entity"' in source
+    assert 'name: "warning_threshold_kwh"' in source
 
     # Cross-check every quoted sungrow_ems sensor ID in DEFAULT_ENTITIES against
     # docs/ENTITIES_MAP.md so typos are caught automatically.

@@ -12,6 +12,7 @@
  *   7. custom:sungrow-ems-cost-card                (Compact Electricity Cost Summary)
  *   8. custom:sungrow-ems-planner-card             (Compact Overnight Load & Surplus Planner)
  *   9. custom:sungrow-ems-energy-distribution-card (Period Energy Distribution Flow Diagram)
+ *  10. custom:sungrow-ems-free-energy-card         (Compact Free-Energy Window & Active Consumption)
  */
 
 (() => {
@@ -62,7 +63,10 @@
     totalExport: "sensor.sungrow_ems_ihomemanager_grid_export_safe",
     totalExportFallback: "sensor.sungrow_ems_inverter_total_export_inverter",
     totalEvCharge: "sensor.sungrow_ems_ihomemanager_total_ev_charge_energy",
+    freeEnergyActive: "binary_sensor.sungrow_ems_ihomemanager_free_energy_active",
     freeEnergyUsed: "sensor.sungrow_ems_ihomemanager_free_energy_used",
+    freeEnergyRemaining: "sensor.sungrow_ems_ihomemanager_free_energy_remaining",
+    gridImportPower: "sensor.sungrow_ems_ihomemanager_active_import_from_grid",
     currentPrice: "sensor.sungrow_ems_ihomemanager_current_electricity_price",
     currentFit: "sensor.sungrow_ems_ihomemanager_current_feed_in_tariff",
     dailyNetCost: "sensor.sungrow_ems_ihomemanager_daily_net_cost",
@@ -99,16 +103,17 @@
     return candidates[0] || "";
   }
 
-  function findOptionalEntity(hass, preferred, suffix) {
+  function findOptionalEntity(hass, preferred, suffix, domain = "sensor") {
     const candidates = Array.isArray(preferred) ? preferred : [preferred];
     if (!hass || !hass.states) return "";
     for (const id of candidates) {
       if (id && id in hass.states) return id;
     }
     if (suffix) {
+      const prefix = `${domain}.`;
       const keys = Object.keys(hass.states);
       const sungrowMatch = keys.find(
-        (k) => k.startsWith("sensor.") && k.includes("sungrow") && k.endsWith(suffix)
+        (k) => k.startsWith(prefix) && k.includes("sungrow") && k.endsWith(suffix)
       );
       if (sungrowMatch) return sungrowMatch;
     }
@@ -3891,6 +3896,448 @@
   }
 
   /* ------------------------------------------------------------------ *
+   * 10. Free Energy Window Card
+   * ------------------------------------------------------------------ */
+
+  function formatDurationHours(hours) {
+    if (hours === null || hours === undefined || !Number.isFinite(hours) || hours <= 0) {
+      return "";
+    }
+    const totalMins = Math.round(hours * 60);
+    if (totalMins < 1) return "<1m";
+    const h = Math.floor(totalMins / 60);
+    const m = totalMins % 60;
+    if (h === 0) return `${m}m`;
+    if (m === 0) return `${h}h`;
+    return `${h}h ${m}m`;
+  }
+
+  class SungrowFreeEnergyCard extends HTMLElement {
+    constructor() {
+      super();
+      this.attachShadow({ mode: "open" });
+      this._config = {};
+      this._hass = null;
+      this._lastSig = "";
+    }
+
+    static getStubConfig(hass) {
+      return {
+        title: "Free Energy Window",
+        active_entity: findOptionalEntity(
+          hass,
+          DEFAULT_ENTITIES.freeEnergyActive,
+          "_free_energy_active",
+          "binary_sensor"
+        ),
+        used_entity: findOptionalEntity(
+          hass,
+          DEFAULT_ENTITIES.freeEnergyUsed,
+          "_free_energy_used"
+        ),
+        remaining_entity: findOptionalEntity(
+          hass,
+          DEFAULT_ENTITIES.freeEnergyRemaining,
+          "_free_energy_remaining"
+        ),
+        consumption_entity: findOptionalEntity(
+          hass,
+          [DEFAULT_ENTITIES.loadPower, DEFAULT_ENTITIES.loadPowerFallback],
+          "_load_power"
+        ),
+        grid_import_entity: findOptionalEntity(
+          hass,
+          DEFAULT_ENTITIES.gridImportPower,
+          "_active_import_from_grid"
+        ),
+        warning_threshold_kwh: 2,
+      };
+    }
+
+    static getConfigForm() {
+      return {
+        schema: [
+          { name: "title", selector: { text: {} } },
+          { name: "active_entity", selector: { entity: { domain: "binary_sensor" } } },
+          { name: "used_entity", selector: { entity: { domain: "sensor" } } },
+          { name: "remaining_entity", selector: { entity: { domain: "sensor" } } },
+          { name: "consumption_entity", selector: { entity: { domain: "sensor" } } },
+          { name: "grid_import_entity", selector: { entity: { domain: "sensor" } } },
+          {
+            name: "warning_threshold_kwh",
+            selector: {
+              number: { min: 0, max: 100, step: 0.5, unit_of_measurement: "kWh", mode: "box" },
+            },
+          },
+        ],
+        computeLabel: (schema) => {
+          const labels = {
+            title: "Card title",
+            active_entity: "Free energy active",
+            used_entity: "Free energy used (kWh)",
+            remaining_entity: "Free energy remaining (kWh)",
+            consumption_entity: "Active consumption (W / kW)",
+            grid_import_entity: "Grid import power (W / kW)",
+            warning_threshold_kwh: "Near-cap warning threshold (kWh)",
+          };
+          return labels[schema.name] || schema.name;
+        },
+      };
+    }
+
+    setConfig(config) {
+      this._config = { ...(config || {}) };
+      this._lastSig = "";
+      this._render();
+    }
+
+    _resolve() {
+      const cfg = this._config;
+      return {
+        active:
+          cfg.active_entity ||
+          findOptionalEntity(
+            this._hass,
+            DEFAULT_ENTITIES.freeEnergyActive,
+            "_free_energy_active",
+            "binary_sensor"
+          ),
+        used:
+          cfg.used_entity ||
+          findOptionalEntity(
+            this._hass,
+            DEFAULT_ENTITIES.freeEnergyUsed,
+            "_free_energy_used"
+          ),
+        remaining:
+          cfg.remaining_entity ||
+          findOptionalEntity(
+            this._hass,
+            DEFAULT_ENTITIES.freeEnergyRemaining,
+            "_free_energy_remaining"
+          ),
+        consumption:
+          cfg.consumption_entity ||
+          findOptionalEntity(
+            this._hass,
+            [DEFAULT_ENTITIES.loadPower, DEFAULT_ENTITIES.loadPowerFallback],
+            "_load_power"
+          ),
+        gridImport:
+          cfg.grid_import_entity ||
+          findOptionalEntity(
+            this._hass,
+            DEFAULT_ENTITIES.gridImportPower,
+            "_active_import_from_grid"
+          ),
+      };
+    }
+
+    set hass(hass) {
+      this._hass = hass;
+      const e = this._resolve();
+      const activeAttrs = e.active && hass?.states?.[e.active]?.attributes;
+      const sig =
+        Object.values(e)
+          .map((id) => `${id}:${id && hass?.states?.[id] ? hass.states[id].state : ""}`)
+          .join("|") +
+        `|${activeAttrs?.window_start || ""}|${activeAttrs?.window_end || ""}|${activeAttrs?.cap_kwh ?? ""}|${activeAttrs?.cap_reached ?? ""}`;
+      if (sig !== this._lastSig) {
+        this._lastSig = sig;
+        this._render();
+      }
+    }
+
+    getCardSize() {
+      return 4;
+    }
+
+    getGridOptions() {
+      return { rows: 4, columns: 6, min_rows: 3, min_columns: 6 };
+    }
+
+    _render() {
+      if (!this.shadowRoot) return;
+      const title = this._config.title || "Free Energy Window";
+      const warnThreshold =
+        typeof this._config.warning_threshold_kwh === "number" &&
+        Number.isFinite(this._config.warning_threshold_kwh)
+          ? Math.max(0, this._config.warning_threshold_kwh)
+          : 2.0;
+      const e = this._resolve();
+
+      const activeState = e.active && this._hass?.states?.[e.active]?.state;
+      const isActive = activeState === "on";
+      const attrs =
+        (e.active && this._hass?.states?.[e.active]?.attributes) ||
+        (e.used && this._hass?.states?.[e.used]?.attributes) ||
+        (e.remaining && this._hass?.states?.[e.remaining]?.attributes) ||
+        {};
+
+      const usedVal = getNumericState(this._hass, e.used);
+      const remVal = getNumericState(this._hass, e.remaining);
+      const loadW = getPowerWatts(this._hass, e.consumption);
+      const importW = getPowerWatts(this._hass, e.gridImport);
+
+      const windowStart = attrs.window_start || "";
+      const windowEnd = attrs.window_end || "";
+      const windowLabel = windowStart && windowEnd ? `${windowStart}–${windowEnd}` : "";
+
+      let capKwh = typeof attrs.cap_kwh === "number" && attrs.cap_kwh > 0 ? attrs.cap_kwh : null;
+      if (capKwh === null && usedVal !== null && remVal !== null && usedVal + remVal > 0) {
+        capKwh = usedVal + remVal;
+      }
+
+      const capReached =
+        Boolean(attrs.cap_reached) ||
+        (capKwh !== null && remVal !== null && remVal <= 0.001 && (usedVal ?? 0) > 0);
+      const isNearCap =
+        !capReached &&
+        capKwh !== null &&
+        remVal !== null &&
+        warnThreshold > 0 &&
+        remVal <= warnThreshold;
+
+      const hasFreeEntities = Boolean(e.active || e.used || e.remaining);
+      const pctUsed =
+        capKwh !== null && usedVal !== null
+          ? Math.max(0, Math.min(100, (usedVal / capKwh) * 100))
+          : null;
+
+      let hoursToCap = null;
+      if (isActive && capKwh !== null && remVal !== null && remVal > 0 && importW !== null && importW >= 100) {
+        hoursToCap = remVal / (importW / 1000);
+      }
+      const paceLabel = hoursToCap !== null ? `~${formatDurationHours(hoursToCap)} to cap` : "";
+
+      let badgeText = "Standby";
+      let badgeCls = "badge";
+      if (capReached) {
+        badgeText = "Cap reached";
+        badgeCls = "badge warn";
+      } else if (isActive && isNearCap) {
+        badgeText = windowLabel ? `Near cap · ${windowLabel}` : "Near cap";
+        badgeCls = "badge warn";
+      } else if (isActive) {
+        badgeText = windowLabel ? `Active · ${windowLabel}` : "Active";
+        badgeCls = "badge active";
+      } else if (windowLabel) {
+        badgeText = `Standby · ${windowLabel}`;
+      }
+
+      let progressHtml = "";
+      if (hasFreeEntities && capKwh !== null && pctUsed !== null) {
+        const fillColor = capReached || isNearCap ? COLORS.solar : COLORS.soc;
+        const rightMeta = paceLabel || (capReached ? "Cap reached" : windowLabel || "");
+        progressHtml = `
+          <div class="cap-bar-wrap" title="Used ${usedVal.toFixed(1)} of ${capKwh.toFixed(1)} kWh (${Math.round(pctUsed)}%)">
+            <div class="cap-bar-bg">
+              <div class="cap-bar-fill" style="width:${pctUsed.toFixed(1)}%;background:${fillColor};"></div>
+            </div>
+            <div class="cap-bar-meta">
+              <span>${usedVal.toFixed(1)} / ${capKwh.toFixed(1)} kWh (${Math.round(pctUsed)}%)</span>
+              <span class="${capReached || isNearCap ? "warn-txt" : ""}">${escapeHtml(rightMeta)}</span>
+            </div>
+          </div>
+        `;
+      }
+
+      const usedSub = capKwh !== null ? `of ${capKwh.toFixed(1)} kWh cap` : "today";
+      const remValText =
+        remVal !== null
+          ? `${remVal.toFixed(1)}<span class="u">kWh</span>`
+          : capKwh === null && hasFreeEntities
+            ? "Unlimited"
+            : "--";
+      const remSub = capReached
+        ? "cap reached"
+        : pctUsed !== null
+          ? `${Math.max(0, Math.round(100 - pctUsed))}% left`
+          : windowLabel || "";
+      const remColor = capReached || isNearCap ? COLORS.solar : COLORS.soc;
+      const fastDrain = hoursToCap !== null && hoursToCap < 1.0;
+      const importBarColor = fastDrain ? COLORS.solar : COLORS.grid;
+      const importSub = paceLabel || (isActive ? "counts to cap" : "outside window");
+
+      const bodyHtml = !hasFreeEntities
+        ? `<div class="empty">Enable <strong>Free-energy window tracker</strong> in Sungrow EMS Configure options to populate this card.</div>`
+        : `
+          ${progressHtml}
+          <div class="grid">
+            <div class="tile" data-entity="${escapeHtml(e.used)}">
+              <div class="bar" style="background:${COLORS.soc}"></div>
+              <div class="tile-body">
+                <div class="lbl">Used</div>
+                <div class="val">${usedVal !== null ? `${usedVal.toFixed(1)}<span class="u">kWh</span>` : "--"}</div>
+                <div class="sub">${escapeHtml(usedSub)}</div>
+              </div>
+            </div>
+            <div class="tile" data-entity="${escapeHtml(e.remaining || e.active)}">
+              <div class="bar" style="background:${remColor}"></div>
+              <div class="tile-body">
+                <div class="lbl">Remaining</div>
+                <div class="val ${capReached || isNearCap ? "warn-txt" : "ok-txt"}">${remValText}</div>
+                ${remSub ? `<div class="sub">${escapeHtml(remSub)}</div>` : ""}
+              </div>
+            </div>
+            <div class="tile" data-entity="${escapeHtml(e.consumption)}">
+              <div class="bar" style="background:${COLORS.home}"></div>
+              <div class="tile-body">
+                <div class="lbl">Active consumption</div>
+                <div class="val">${formatPower(loadW)}</div>
+                <div class="sub">house load</div>
+              </div>
+            </div>
+            <div class="tile" data-entity="${escapeHtml(e.gridImport)}">
+              <div class="bar" style="background:${importBarColor}"></div>
+              <div class="tile-body">
+                <div class="lbl">Grid import</div>
+                <div class="val ${fastDrain ? "warn-txt" : ""}">${formatPower(importW)}</div>
+                <div class="sub">${escapeHtml(importSub)}</div>
+              </div>
+            </div>
+          </div>
+        `;
+
+      this.shadowRoot.innerHTML = `
+        <style>
+          :host { display: block; height: 100%; }
+          ha-card {
+            height: 100%;
+            box-sizing: border-box;
+            padding: 16px;
+            display: flex;
+            flex-direction: column;
+            gap: 10px;
+          }
+          .hdr {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 8px;
+          }
+          .title {
+            font-size: 1.05rem;
+            font-weight: 500;
+            color: var(--primary-text-color);
+          }
+          .badge {
+            font-size: 0.72rem;
+            font-weight: 600;
+            padding: 2px 8px;
+            border-radius: 999px;
+            color: var(--secondary-text-color);
+            background: rgba(148, 163, 184, 0.16);
+            white-space: nowrap;
+            cursor: pointer;
+          }
+          .badge.active {
+            color: ${COLORS.soc};
+            background: rgba(45, 212, 191, 0.16);
+          }
+          .badge.warn {
+            color: ${COLORS.solar};
+            background: rgba(245, 147, 34, 0.16);
+          }
+          .cap-bar-wrap {
+            display: flex;
+            flex-direction: column;
+            gap: 4px;
+          }
+          .cap-bar-bg {
+            position: relative;
+            height: 8px;
+            border-radius: 999px;
+            background: var(--divider-color, rgba(128,128,128,0.22));
+            overflow: hidden;
+          }
+          .cap-bar-fill {
+            height: 100%;
+            border-radius: 999px;
+            transition: width 0.3s ease;
+          }
+          .cap-bar-meta {
+            display: flex;
+            justify-content: space-between;
+            gap: 8px;
+            font-size: 0.73rem;
+            color: var(--secondary-text-color);
+            font-variant-numeric: tabular-nums;
+          }
+          .grid {
+            display: grid;
+            grid-template-columns: repeat(2, minmax(0, 1fr));
+            gap: 10px 14px;
+            flex: 1;
+            align-content: center;
+          }
+          .tile {
+            display: flex;
+            align-items: stretch;
+            gap: 8px;
+            cursor: pointer;
+            padding: 4px 2px;
+            border-radius: 6px;
+          }
+          .tile:hover { background: var(--secondary-background-color, rgba(128,128,128,0.08)); }
+          .bar { width: 4px; border-radius: 2px; flex-shrink: 0; }
+          .tile-body { min-width: 0; }
+          .lbl {
+            font-size: 0.76rem;
+            color: var(--secondary-text-color);
+            white-space: nowrap;
+            overflow: hidden;
+            text-overflow: ellipsis;
+          }
+          .val {
+            font-size: 1.05rem;
+            font-weight: 700;
+            color: var(--primary-text-color);
+            font-variant-numeric: tabular-nums;
+            line-height: 1.25;
+            white-space: nowrap;
+          }
+          .val.ok-txt { color: ${COLORS.soc}; }
+          .val.warn-txt, .warn-txt { color: ${COLORS.solar}; }
+          .u {
+            font-size: 0.72rem;
+            font-weight: 500;
+            color: var(--secondary-text-color);
+            margin-left: 3px;
+          }
+          .sub {
+            font-size: 0.7rem;
+            color: var(--secondary-text-color);
+            font-variant-numeric: tabular-nums;
+            white-space: nowrap;
+            overflow: hidden;
+            text-overflow: ellipsis;
+          }
+          .empty {
+            font-size: 0.85rem;
+            color: var(--secondary-text-color);
+            line-height: 1.45;
+          }
+        </style>
+        <ha-card>
+          <div class="hdr">
+            <div class="title">${escapeHtml(title)}</div>
+            ${hasFreeEntities ? `<div class="${badgeCls}" data-entity="${escapeHtml(e.active)}">${escapeHtml(badgeText)}</div>` : ""}
+          </div>
+          ${bodyHtml}
+        </ha-card>
+      `;
+
+      this.shadowRoot.querySelectorAll("[data-entity]").forEach((el) => {
+        const eid = el.getAttribute("data-entity");
+        if (eid) {
+          el.addEventListener("click", () => openMoreInfo(this, eid));
+        }
+      });
+    }
+  }
+
+  /* ------------------------------------------------------------------ *
    * Register custom elements and Home Assistant card picker metadata
    * ------------------------------------------------------------------ */
 
@@ -3948,6 +4395,12 @@
       cls: SungrowEnergyDistributionCard,
       name: "Sungrow EMS: Energy Distribution",
       description: "Period energy distribution flow diagram (Day, Week, Month, Year) for solar, grid, battery, home, and optional EV.",
+    },
+    {
+      type: "sungrow-ems-free-energy-card",
+      cls: SungrowFreeEnergyCard,
+      name: "Sungrow EMS: Free Energy Window",
+      description: "Compact free-energy / capped off-peak window tracker showing used/remaining kWh, active house consumption, live grid import, and estimated time to cap.",
     },
   ];
 

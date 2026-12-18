@@ -5,6 +5,7 @@
 ### Added
 - **Total EV charge energy sensor (`sensor.sungrow_ems_ihomemanager_total_ev_charge_energy`):** Restart-safe `total_increasing` Riemann-sum energy counter (kWh) integrating live iHomeManager EV charger power (`ihm_ev_charger_power`), auto-detected by *Energy Breakdown* and *Energy Distribution* when an iHomeManager is configured.
 - **Built-in Energy Distribution card (`custom:sungrow-ems-energy-distribution-card`):** Ninth zero-dependency Lovelace card showing period energy totals (kWh / MWh) across Solar, Grid (`←` export / `→` import), Battery (`↓` charge / `↑` discharge), Home (proportional source ring) and optional EV, with a compact **Day / Week / Month / Year** period selector in the card header.
+- **Built-in Free Energy Window card (`custom:sungrow-ems-free-energy-card`):** Tenth zero-dependency Lovelace card showing free-energy / capped off-peak window status, cap progress bar with configurable near-cap warning threshold, used/remaining kWh, live active house consumption, live grid import, and estimated time to cap at the current import rate.
 
 ### Changed
 - **Self Sufficiency card (`custom:sungrow-ems-self-sufficiency-card`):** Automatically shows a third teal **Free energy** slice when the optional Free-energy window tracker is enabled and has recorded free-window import today, adjusting **Purchased %** to exclude free energy imported (falls back to the standard two-slice layout when disabled or at 0 kWh).
