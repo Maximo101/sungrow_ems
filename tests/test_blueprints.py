@@ -18,11 +18,12 @@ BLUEPRINTS = sorted(
 )
 
 
-def test_three_blueprints_are_shipped() -> None:
+def test_four_blueprints_are_shipped() -> None:
     assert [p.name for p in BLUEPRINTS] == [
         "battery_soc_alert.yaml",
         "ev_charger_fault_alert.yaml",
         "grid_outage_alert.yaml",
+        "peak_fit_surplus_export.yaml",
     ]
 
 
@@ -60,7 +61,11 @@ def test_blueprint_renders_to_a_valid_automation(path: Path) -> None:
         expected_domain="automation",
         schema=AUTOMATION_BLUEPRINT_SCHEMA,
     )
-    entity = "sensor.battery_soc" if "soc" in path.stem else "binary_sensor.some_sensor"
+    entity = (
+        "sensor.battery_soc"
+        if "soc" in path.stem or "peak_fit" in path.stem
+        else "binary_sensor.some_sensor"
+    )
     inputs = {name: entity for name in blueprint.inputs if name.endswith("_sensor")}
     rendered = models.BlueprintInputs(
         blueprint, {"use_blueprint": {"path": path.name, "input": inputs}}

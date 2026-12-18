@@ -1,0 +1,237 @@
+blueprint:
+  name: "Sungrow EMS: peak FiT surplus export"
+  description: >-
+    Uses the Overnight Planner's exportable battery surplus at the start of a
+    peak feed-in tariff window to start a guarded forced discharge down to your
+    Required overnight SoC plus an optional conservative buffer (for example
+    10–20 % while testing or on hot evenings with air conditioning). Cancels
+    any running discharge at the cut-off time and sends a daily export credit
+    and net cost summary. Requires Enable control and Overnight load planner.
+  domain: automation
+  author: Maximo101
+  source_url: https://github.com/Maximo101/sungrow_ems/blob/main/blueprints/automation/sungrow_ems/peak_fit_surplus_export.yaml
+  homeassistant:
+    min_version: 2026.10.0
+  input:
+    start_time:
+      name: Peak FiT start time
+      description: Local time to check the overnight planner surplus and start forced discharge.
+      default: "19:00:00"
+      selector:
+        time:
+    cutoff_time:
+      name: Peak FiT hard cut-off time
+      description: Local time to stop any running forced discharge and send the daily summary.
+      default: "21:00:00"
+      selector:
+        time:
+    timeout_minutes:
+      name: Safety time limit
+      description: >-
+        Backup timeout passed to force_discharge_start (minutes). Match the
+        window length so the integration restores Self-consumption even if the
+        cut-off trigger is missed.
+      default: 120
+      selector:
+        number:
+          min: 10
+          max: 720
+          step: 5
+          unit_of_measurement: min
+          mode: box
+    min_surplus_kwh:
+      name: Minimum exportable surplus
+      description: Only run when exportable battery surplus exceeds this value.
+      default: 1.0
+      selector:
+        number:
+          min: 0.1
+          max: 50
+          step: 0.5
+          unit_of_measurement: kWh
+          mode: box
+    extra_buffer_pct:
+      name: Extra conservative SoC buffer
+      description: >-
+        Added on top of Required overnight SoC so you keep extra reserve (for
+        example 10–20 % during initial testing or hot evenings with heavy AC load).
+      default: 10
+      selector:
+        number:
+          min: 0
+          max: 50
+          step: 1
+          unit_of_measurement: "%"
+          mode: box
+    peak_fit_rate:
+      name: Peak feed-in tariff rate
+      description: Used to estimate maximum credit in the start notification (currency per kWh).
+      default: 0.15
+      selector:
+        number:
+          min: 0
+          max: 5
+          step: 0.01
+          mode: box
+    surplus_sensor:
+      name: Exportable battery surplus sensor
+      description: For Sungrow EMS, pick "Exportable battery surplus" on the iHM device.
+      default: sensor.sungrow_ems_ihomemanager_exportable_battery_surplus
+      selector:
+        entity:
+          filter:
+            - domain: sensor
+    required_soc_sensor:
+      name: Required overnight SoC sensor
+      description: For Sungrow EMS, pick "Required overnight SoC" on the iHM device.
+      default: sensor.sungrow_ems_ihomemanager_required_overnight_soc
+      selector:
+        entity:
+          filter:
+            - domain: sensor
+              device_class: battery
+    battery_soc_sensor:
+      name: Battery SoC sensor
+      description: For Sungrow EMS, pick "Battery SoC" on the inverter device.
+      default: sensor.sungrow_ems_inverter_battery_soc
+      selector:
+        entity:
+          filter:
+            - domain: sensor
+              device_class: battery
+    force_charge_state_sensor:
+      name: Force charge state sensor
+      description: For Sungrow EMS, pick "Force charge state" on the iHM (or inverter) device.
+      default: sensor.sungrow_ems_ihomemanager_force_charge_state
+      selector:
+        entity:
+          filter:
+            - domain: sensor
+    daily_export_credit_sensor:
+      name: Daily export credit sensor
+      description: For Sungrow EMS, pick "Daily export credit" on the iHM device.
+      default: sensor.sungrow_ems_ihomemanager_daily_export_credit
+      selector:
+        entity:
+          filter:
+            - domain: sensor
+    daily_net_cost_sensor:
+      name: Daily net cost sensor
+      description: For Sungrow EMS, pick "Daily net cost" on the iHM device.
+      default: sensor.sungrow_ems_ihomemanager_daily_net_cost
+      selector:
+        entity:
+          filter:
+            - domain: sensor
+    daily_export_sensor:
+      name: Daily export energy sensor
+      description: For Sungrow EMS, pick "Daily export" on the iHM device.
+      default: sensor.sungrow_ems_ihomemanager_daily_export
+      selector:
+        entity:
+          filter:
+            - domain: sensor
+    notify_action:
+      name: Notify action
+      description: The notify action to call, for example notify.mobile_app_my_phone.
+      default: notify.notify
+      selector:
+        text:
+    start_extra_actions:
+      name: Extra actions at peak start (optional)
+      description: Run after forced discharge starts.
+      default: []
+      selector:
+        action:
+    cutoff_extra_actions:
+      name: Extra actions at cut-off (optional)
+      description: Run at cut-off time.
+      default: []
+      selector:
+        action:
+
+mode: single
+max_exceeded: silent
+
+variables:
+  timeout_minutes: !input timeout_minutes
+  min_surplus_kwh: !input min_surplus_kwh
+  extra_buffer_pct: !input extra_buffer_pct
+  peak_fit_rate: !input peak_fit_rate
+  surplus_entity: !input surplus_sensor
+  required_soc_entity: !input required_soc_sensor
+  battery_soc_entity: !input battery_soc_sensor
+  force_charge_state_entity: !input force_charge_state_sensor
+  daily_credit_entity: !input daily_export_credit_sensor
+  daily_net_cost_entity: !input daily_net_cost_sensor
+  daily_export_entity: !input daily_export_sensor
+  cutoff_time_val: !input cutoff_time
+
+triggers:
+  - trigger: time
+    at: !input start_time
+    id: start
+  - trigger: time
+    at: !input cutoff_time
+    id: cutoff
+
+actions:
+  - choose:
+      - conditions:
+          - condition: trigger
+            id: start
+          - condition: template
+            value_template: "{{ states(surplus_entity) | float(0) > (min_surplus_kwh | float(1.0)) }}"
+        sequence:
+          - variables:
+              surplus_kwh: "{{ states(surplus_entity) | float(0) | round(2) }}"
+              req_soc: "{{ states(required_soc_entity) | float(100) | round(0) | int }}"
+              stop_soc: "{{ [req_soc + (extra_buffer_pct | int(10)), 99] | min }}"
+              cur_soc: "{{ states(battery_soc_entity) | float(0) | round(0) | int }}"
+              est_credit: "{{ '%.2f' | format((states(surplus_entity) | float(0)) * (peak_fit_rate | float(0.15))) }}"
+          - if:
+              - condition: template
+                value_template: "{{ cur_soc > stop_soc }}"
+            then:
+              - action: sungrow_ems.force_discharge_start
+                data:
+                  target_soc: "{{ stop_soc }}"
+                  timeout_minutes: "{{ timeout_minutes | int(120) }}"
+              - sequence: !input start_extra_actions
+              - action: !input notify_action
+                data:
+                  title: "Peak FiT forced discharge started"
+                  message: >-
+                    Exportable surplus: {{ surplus_kwh }} kWh (~${{ est_credit }} max).
+                    Battery {{ cur_soc }} % -> discharging to {{ stop_soc }} %
+                    (required {{ req_soc }} % + {{ extra_buffer_pct }} % buffer,
+                    hard cut-off {{ cutoff_time_val[:5] }}).
+            else:
+              - action: !input notify_action
+                data:
+                  title: "Peak FiT export skipped"
+                  message: >-
+                    Battery {{ cur_soc }} % is at or below conservative stop SoC
+                    {{ stop_soc }} % (required {{ req_soc }} % + {{ extra_buffer_pct }} % buffer).
+
+      - conditions:
+          - condition: trigger
+            id: cutoff
+        sequence:
+          - if:
+              - condition: template
+                value_template: "{{ is_state(force_charge_state_entity, 'discharging') }}"
+            then:
+              - action: sungrow_ems.force_discharge_cancel
+          - variables:
+              credit_today: "{{ '%.2f' | format(states(daily_credit_entity) | float(0)) }}"
+              net_cost_today: "{{ '%.2f' | format(states(daily_net_cost_entity) | float(0)) }}"
+              export_kwh: "{{ states(daily_export_entity) | float(0) | round(1) }}"
+          - sequence: !input cutoff_extra_actions
+          - action: !input notify_action
+            data:
+              title: "Peak FiT cut-off summary"
+              message: >-
+                Peak FiT window ended ({{ cutoff_time_val[:5] }}).
+                Export credit today: ${{ credit_today }} ({{ export_kwh }} kWh exported).
+                Net cost today: ${{ net_cost_today }}.

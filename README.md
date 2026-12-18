@@ -57,7 +57,36 @@ Every write goes through one guarded path: an allowlist of registers, the model'
 
 - The default method is `ihm_compulsory` with an iHomeManager and `inverter_compulsory` without one. `inverter_compulsory` is refused when an iHomeManager is configured, because the iHM runs the inverter.
 - Without an iHomeManager the default power is the inverter's battery converter rated power (register 5628). If the inverter reports 0 there (the SH10RS does), give `power_kw`.
-- A forced charge does not start while the iHM is in VPP mode, or in a mode with no documented code (the app's AI mode or Time plan), unless **Allow unverified writes** is on. Switch to Self-consumption in the app first.
+- A forced charge or discharge does not start while the iHM is in VPP mode, or in a mode with no documented code (the app's AI mode or Time plan), unless **Allow unverified writes** is on. Switch to Self-consumption in the app first.
+
+### Using Controls in Developer Tools, Automations & Blueprints
+
+Device controls (*Backup reserve*, *Energy management mode*, *EV charger mode*, and optional *EV charge current*) appear under **Configuration** on the inverter and iHM device pages.
+
+Forced charge and forced discharge are intentionally exposed as **Home Assistant Actions** rather than raw switches so every run has a target SoC, a timeout, and automatic restore. You can run them manually under **Developer Tools → Actions** or call the exact same actions in any **Automation** or **Blueprint** (for example, calling `sungrow_ems.force_charge_start` during a cheap/free-energy window, or `sungrow_ems.force_discharge_start` during a peak feed-in window — see the [Peak FiT surplus export blueprint](#blueprints)).
+
+<p align="center">
+  <img src="https://raw.githubusercontent.com/Maximo101/sungrow_ems/main/docs/charge.png" alt="Running Sungrow EMS actions in Home Assistant Developer Tools">
+</p>
+
+**Available `sungrow_ems` actions:**
+
+| Action | Requires Control | What it does |
+|---|---|---|
+| `sungrow_ems.force_charge_start` | Yes | Starts a guarded forced charge up to `target_soc` (optional `power_kw`, `timeout_minutes`, `method`) and restores previous settings when done |
+| `sungrow_ems.force_charge_cancel` | Yes | Stops an active forced charge (or discharge) and restores previous settings |
+| `sungrow_ems.force_discharge_start` | Yes | Starts a guarded forced discharge down to `target_soc` (at least `max(Min SoC, Backup reserve)`; optional `power_kw`, `timeout_minutes`, `method`) and restores previous settings when done |
+| `sungrow_ems.force_discharge_cancel` | Yes | Stops an active forced discharge and restores previous settings (leaves a running forced charge untouched) |
+| `sungrow_ems.set_backup_reserve` | Yes | Sets Backup reserve SoC (`percent`, from Min SoC to 100 %) |
+| `sungrow_ems.pvoutput_push_now` | No (read-only) | Sends one immediate PVOutput.org upload when PVOutput is enabled |
+
+**Built-in safety guardrails:**
+
+- **Read-only by default:** Control is off until enabled in options, and control entities are removed when turned off.
+- **Strict allowlist & model gate:** Only documented holding registers in `WRITE_TARGETS` can ever be written (FC06/FC16 only — no coils or mask writes), checked against the detected inverter model profile. Behind an iHomeManager, inverter EMS registers (`13050–13052`) are always refused.
+- **Live bounds & discharge floor:** Values are checked against live hardware limits (`Min SoC`, `Max SoC`, iHM power limit `8149`). Forced discharge refuses any target below `max(Min SoC, Backup reserve)` and blocks concurrent charge/discharge sessions.
+- **Wear & health protection:** Skips unchanged values, enforces per-register cooldowns and rolling 24-hour write budgets (EEPROM wear protection), refuses writes while a device is unhealthy, and verifies every write with double read-back.
+- **Crash-safe automatic restore:** Forced charge/discharge sessions are persisted to disk before the first write and restored in reverse order (`EMS mode` first) on target reached, timeout, cancel, Home Assistant stop, or restart after a power cut. Sessions refuse to start in VPP mode (`8024 = 4`) and stand down without fighting if changed externally in iSolarCloud.
 
 ## Key metrics
 
@@ -160,9 +189,9 @@ Sungrow EMS bundles ten self-contained Lovelace cards with no external dependenc
 - **Optional battery & overnight load planner.** Learns hourly household consumption (excluding EV charging), optionally reads external solar forecast entities (e.g. Solcast PV Forecast) with local self-calibration, and calculates required overnight SoC, exportable battery surplus, and estimated sunrise SoC.
 - **Optional electricity pricing & FiT.** Local time-of-use import tariffs, feed-in tariffs, capped free/peak windows, daily supply charge, net cost today/yesterday, and cumulative cost/credit statistics in Home Assistant's currency.
 - **Optional free-energy window tracker.** Track grid import inside a daily free-energy or capped off-peak window with *Free energy active*, *Used* and *Remaining* entities.
-- **Opt-in control (advanced).** Off by default. Guarded writes for Backup reserve, iHM energy management mode, EV charger mode, AC22 charge current, and forced charge to a target SoC with automatic restore.
+- **Opt-in control (advanced).** Off by default. Guarded writes for Backup reserve, iHM energy management mode, EV charger mode, AC22 charge current, and forced charge / forced discharge to a target SoC with automatic restore.
 - **Optional PVOutput.org upload.** Off by default. Live or daily uploads to PVOutput.org, including donation-tier battery (`b1`–`b5`) and extended (`v7`–`v12`) values. See [docs/PVOUTPUT.md](docs/PVOUTPUT.md).
-- **Automation blueprints.** Ready-to-import alert blueprints for battery SoC, grid outage/restore and EV charger faults.
+- **Automation blueprints.** Ready-to-import blueprints for battery SoC alerts, grid outage/restore alerts, EV charger faults, and Peak FiT surplus export.
 
 ## Tested hardware
 
@@ -288,13 +317,14 @@ The SoC scaling between Min SoC and Max SoC is how Sungrow hybrids are observed 
 
 ## Blueprints
 
-Three automation blueprints are in [`blueprints/automation/sungrow_ems/`](blueprints/automation/sungrow_ems). They are not installed with the integration: import the ones you want.
+Four automation blueprints are in [`blueprints/automation/sungrow_ems/`](blueprints/automation/sungrow_ems). They are not installed with the integration: import the ones you want.
 
 | Blueprint | What it does | Import |
 |---|---|---|
 | Battery SoC alert | Notifies when the SoC stays below or above a level. One automation per level. | [![Import](https://my.home-assistant.io/badges/blueprint_import.svg)](https://my.home-assistant.io/redirect/blueprint_import/?blueprint_url=https%3A%2F%2Fgithub.com%2FMaximo101%2Fsungrow_ems%2Fblob%2Fmain%2Fblueprints%2Fautomation%2Fsungrow_ems%2Fbattery_soc_alert.yaml) |
 | Grid outage and restore alert | Notifies when the system goes off grid and when the grid is back. | [![Import](https://my.home-assistant.io/badges/blueprint_import.svg)](https://my.home-assistant.io/redirect/blueprint_import/?blueprint_url=https%3A%2F%2Fgithub.com%2FMaximo101%2Fsungrow_ems%2Fblob%2Fmain%2Fblueprints%2Fautomation%2Fsungrow_ems%2Fgrid_outage_alert.yaml) |
 | EV charger fault alert | Notifies when the EV charger reports a fault, with the fault code. | [![Import](https://my.home-assistant.io/badges/blueprint_import.svg)](https://my.home-assistant.io/redirect/blueprint_import/?blueprint_url=https%3A%2F%2Fgithub.com%2FMaximo101%2Fsungrow_ems%2Fblob%2Fmain%2Fblueprints%2Fautomation%2Fsungrow_ems%2Fev_charger_fault_alert.yaml) |
+| Peak FiT surplus export | Checks Overnight Planner surplus at peak FiT start, starts guarded `force_discharge_start` down to Required overnight SoC + an extra conservative buffer, cancels at cut-off and sends a daily export credit / net cost summary. | [![Import](https://my.home-assistant.io/badges/blueprint_import.svg)](https://my.home-assistant.io/redirect/blueprint_import/?blueprint_url=https%3A%2F%2Fgithub.com%2FMaximo101%2Fsungrow_ems%2Fblob%2Fmain%2Fblueprints%2Fautomation%2Fsungrow_ems%2Fpeak_fit_surplus_export.yaml) |
 
 Or go to **Settings → Automations & scenes → Blueprints → Import blueprint** and paste the file's GitHub address. Each blueprint asks for the entity to watch and the notify action to call (for example `notify.mobile_app_my_phone`), and can run extra actions of your own.
 
