@@ -164,7 +164,12 @@ async def test_pricing_capped_windows_and_midnight_rollover(
 
         assert hass.states.get(PRICE_ID).state == "0.0"
         assert hass.states.get(PRICE_ID).attributes["unit_of_measurement"] == "AUD/kWh"
-        assert hass.states.get(FIT_ID).state == "0.05"
+        fit_state = hass.states.get(FIT_ID)
+        assert fit_state.state == "0.05"
+        assert fit_state.attributes["fit_default_rate"] == pytest.approx(0.05)
+        assert fit_state.attributes["fit_peak_rate"] == pytest.approx(0.12)
+        assert fit_state.attributes["fit_peak_cap_kwh"] == pytest.approx(5.0)
+        assert fit_state.attributes["fit_peak_window"] == "17:00-20:00"
         assert float(hass.states.get(DAILY_NET_ID).state) == pytest.approx(1.00)
         assert float(hass.states.get(TOTAL_COST_ID).state) == pytest.approx(1.00)
         assert hass.states.get(YESTERDAY_NET_ID).state == STATE_UNAVAILABLE

@@ -761,10 +761,19 @@ class PricingCurrentFitSensor(_PricingSensorBase):
 
     @property
     def extra_state_attributes(self) -> dict[str, Any]:
-        return {
+        s = self._tracker.settings
+        attrs: dict[str, Any] = {
             "tariff_period": self._tracker.current_fit_period,
+            "fit_default_rate": round(s.fit_default_rate, 4),
             "fit_peak_used_kwh": round(self._tracker.fit_peak_used_kwh, 3),
         }
+        if s.fit_peak_start != s.fit_peak_end and s.fit_peak_rate > 0:
+            attrs["fit_peak_rate"] = round(s.fit_peak_rate, 4)
+            attrs["fit_peak_cap_kwh"] = round(s.fit_peak_cap_kwh, 3)
+            attrs["fit_peak_window"] = (
+                f"{s.fit_peak_start.strftime('%H:%M')}-{s.fit_peak_end.strftime('%H:%M')}"
+            )
+        return attrs
 
 
 class PricingDailyImportCostSensor(_PricingSensorBase):

@@ -83,6 +83,10 @@ def test_cards_bundle_defines_all_cards_and_valid_entity_ids() -> None:
     assert 'name: "consumption_entity"' in source
     assert 'name: "grid_import_entity"' in source
     assert 'name: "warning_threshold_kwh"' in source
+    # Overnight Planner exposes optional export rate and daily net cost fields.
+    assert 'name: "export_rate_entity"' in source
+    assert 'name: "export_rate"' in source
+    assert 'name: "daily_net_cost_entity"' in source
 
     # Cross-check every quoted sungrow_ems sensor ID in DEFAULT_ENTITIES against
     # docs/ENTITIES_MAP.md so typos are caught automatically.

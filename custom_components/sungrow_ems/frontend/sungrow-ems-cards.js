@@ -3109,7 +3109,7 @@
     }
 
     static getStubConfig(hass) {
-      return {
+      const cfg = {
         title: "Overnight Planner",
         predicted_load_entity: findOptionalEntity(
           hass,
@@ -3142,6 +3142,19 @@
           "_battery_soc"
         ),
       };
+      const fitEntity = findOptionalEntity(
+        hass,
+        DEFAULT_ENTITIES.currentFit,
+        "_current_feed_in_tariff"
+      );
+      if (fitEntity) cfg.export_rate_entity = fitEntity;
+      const netEntity = findOptionalEntity(
+        hass,
+        DEFAULT_ENTITIES.dailyNetCost,
+        "_daily_net_cost"
+      );
+      if (netEntity) cfg.daily_net_cost_entity = netEntity;
+      return cfg;
     }
 
     static getConfigForm() {
@@ -3154,6 +3167,15 @@
           { name: "surplus_soc_entity", selector: { entity: { domain: "sensor" } } },
           { name: "sunrise_soc_entity", selector: { entity: { domain: "sensor" } } },
           { name: "battery_soc_entity", selector: { entity: { domain: "sensor" } } },
+          {
+            name: "export_rate_entity",
+            selector: { entity: { domain: ["sensor", "input_number", "number"] } },
+          },
+          {
+            name: "export_rate",
+            selector: { number: { min: 0, max: 10, step: 0.001, mode: "box" } },
+          },
+          { name: "daily_net_cost_entity", selector: { entity: { domain: "sensor" } } },
         ],
         computeLabel: (schema) => {
           const labels = {
@@ -3164,6 +3186,11 @@
             surplus_soc_entity: "Exportable surplus SoC (%)",
             sunrise_soc_entity: "Estimated sunrise SoC",
             battery_soc_entity: "Battery SoC (%)",
+            export_rate_entity:
+              "Export / feed-in tariff entity (optional, uses peak FiT if available)",
+            export_rate: "Fixed export rate override (optional, per kWh)",
+            daily_net_cost_entity:
+              "Daily net cost entity (optional, for projected daily charge)",
           };
           return labels[schema.name] || schema.name;
         },
@@ -3178,6 +3205,20 @@
 
     _resolve() {
       const cfg = this._config;
+      const hasExplicitConfig = Object.keys(cfg).some(
+        (k) =>
+          k !== "type" &&
+          k !== "title" &&
+          k !== "grid_options" &&
+          k !== "visibility"
+      );
+      const hasManualRate =
+        cfg.export_rate !== undefined &&
+        cfg.export_rate !== null &&
+        cfg.export_rate !== "" &&
+        Number.isFinite(Number(cfg.export_rate)) &&
+        Number(cfg.export_rate) >= 0;
+      const manualRate = hasManualRate ? Number(cfg.export_rate) : null;
       return {
         load:
           cfg.predicted_load_entity ||
@@ -3221,18 +3262,52 @@
             DEFAULT_ENTITIES.batterySoc,
             "_battery_soc"
           ),
+        exportRateEntity: hasExplicitConfig
+          ? cfg.export_rate_entity || ""
+          : findOptionalEntity(
+              this._hass,
+              DEFAULT_ENTITIES.currentFit,
+              "_current_feed_in_tariff"
+            ),
+        manualRate,
+        dailyNet: hasExplicitConfig
+          ? cfg.daily_net_cost_entity || ""
+          : findOptionalEntity(
+              this._hass,
+              DEFAULT_ENTITIES.dailyNetCost,
+              "_daily_net_cost"
+            ),
       };
+    }
+
+    _hasBottomRow() {
+      const e = this._resolve();
+      return Boolean(e.exportRateEntity || e.manualRate !== null || e.dailyNet);
     }
 
     set hass(hass) {
       this._hass = hass;
       const e = this._resolve();
       const loadAttrs = e.load && hass?.states?.[e.load]?.attributes;
+      const fitAttrs =
+        e.exportRateEntity && hass?.states?.[e.exportRateEntity]?.attributes;
+      const entityIds = [
+        e.load,
+        e.reqSoc,
+        e.surplusKwh,
+        e.surplusSoc,
+        e.sunriseSoc,
+        e.soc,
+        e.exportRateEntity,
+        e.dailyNet,
+      ];
       const sig =
-        Object.values(e)
+        entityIds
           .map((id) => `${id}:${id && hass?.states?.[id] ? hass.states[id].state : ""}`)
           .join("|") +
-        `|${loadAttrs?.next_refill_time || ""}|${loadAttrs?.refill_source || ""}`;
+        `|${loadAttrs?.next_refill_time || ""}|${loadAttrs?.refill_source || ""}` +
+        `|${e.manualRate ?? ""}|${fitAttrs?.fit_peak_rate ?? ""}|${fitAttrs?.fit_peak_cap_kwh ?? ""}` +
+        `|${fitAttrs?.fit_peak_used_kwh ?? ""}|${fitAttrs?.fit_default_rate ?? ""}`;
       if (sig !== this._lastSig) {
         this._lastSig = sig;
         this._render();
@@ -3240,17 +3315,94 @@
     }
 
     getCardSize() {
-      return 4;
+      return this._hasBottomRow() ? 5 : 4;
     }
 
     getGridOptions() {
-      return { rows: 4, columns: 6, min_rows: 3, min_columns: 6 };
+      const hasBottom = this._hasBottomRow();
+      return {
+        rows: hasBottom ? 5 : 4,
+        columns: 6,
+        min_rows: hasBottom ? 4 : 3,
+        min_columns: 6,
+      };
+    }
+
+    _computeExportCredit(surplusKwh, e, currency) {
+      const surplus = surplusKwh !== null ? Math.max(0, surplusKwh) : null;
+
+      if (e.manualRate !== null) {
+        return {
+          credit: surplus !== null ? surplus * e.manualRate : null,
+          sub: `@ ${formatCurrency(e.manualRate, currency, 3)}/kWh`,
+        };
+      }
+
+      if (!e.exportRateEntity || !this._hass?.states?.[e.exportRateEntity]) {
+        return { credit: null, sub: "" };
+      }
+
+      const fitAttrs = this._hass.states[e.exportRateEntity].attributes || {};
+      const liveRate = getNumericState(this._hass, e.exportRateEntity);
+      const peakRate =
+        typeof fitAttrs.fit_peak_rate === "number" && fitAttrs.fit_peak_rate > 0
+          ? fitAttrs.fit_peak_rate
+          : null;
+
+      if (peakRate !== null) {
+        const cap =
+          typeof fitAttrs.fit_peak_cap_kwh === "number" && fitAttrs.fit_peak_cap_kwh > 0
+            ? fitAttrs.fit_peak_cap_kwh
+            : 0;
+        const used =
+          typeof fitAttrs.fit_peak_used_kwh === "number" && fitAttrs.fit_peak_used_kwh >= 0
+            ? fitAttrs.fit_peak_used_kwh
+            : 0;
+        const defaultRate =
+          typeof fitAttrs.fit_default_rate === "number"
+            ? fitAttrs.fit_default_rate
+            : liveRate ?? 0;
+
+        if (surplus === null) {
+          return {
+            credit: null,
+            sub: `@ ${formatCurrency(peakRate, currency, 3)}/kWh peak`,
+          };
+        }
+
+        if (cap > 0) {
+          const peakRem = Math.max(0, cap - used);
+          const peakKwh = Math.min(surplus, peakRem);
+          const restKwh = Math.max(0, surplus - peakKwh);
+          const credit = peakKwh * peakRate + restKwh * defaultRate;
+          const sub =
+            restKwh > 0
+              ? `@ ${formatCurrency(peakRate, currency, 3)} peak (${peakKwh.toFixed(1)} kWh cap)`
+              : `@ ${formatCurrency(peakRate, currency, 3)}/kWh peak`;
+          return { credit, sub };
+        }
+
+        return {
+          credit: surplus * peakRate,
+          sub: `@ ${formatCurrency(peakRate, currency, 3)}/kWh peak`,
+        };
+      }
+
+      if (liveRate !== null) {
+        return {
+          credit: surplus !== null ? surplus * liveRate : null,
+          sub: `@ ${formatCurrency(liveRate, currency, 3)}/kWh`,
+        };
+      }
+
+      return { credit: null, sub: "" };
     }
 
     _render() {
       if (!this.shadowRoot) return;
       const title = this._config.title || "Overnight Planner";
       const e = this._resolve();
+      const currency = this._hass?.config?.currency || "$";
 
       const loadVal = getNumericState(this._hass, e.load);
       const reqSoc = getNumericState(this._hass, e.reqSoc);
@@ -3258,6 +3410,21 @@
       const surplusSoc = getNumericState(this._hass, e.surplusSoc);
       const sunriseSoc = getNumericState(this._hass, e.sunriseSoc);
       const curSoc = getNumericState(this._hass, e.soc);
+
+      const showCreditTile = Boolean(e.exportRateEntity || e.manualRate !== null);
+      const showProjectedTile = Boolean(e.dailyNet);
+      const { credit: expectedCredit, sub: creditSub } = showCreditTile
+        ? this._computeExportCredit(surplusKwh, e, currency)
+        : { credit: null, sub: "" };
+      const currentNet = showProjectedTile ? getNumericState(this._hass, e.dailyNet) : null;
+      const projectedNet =
+        currentNet !== null && expectedCredit !== null
+          ? currentNet - expectedCredit
+          : null;
+      const projectedSub =
+        currentNet !== null
+          ? `now ${formatCurrency(currentNet, currency, 2)}`
+          : "";
 
       const attrs = (e.load && this._hass?.states?.[e.load]?.attributes) || {};
       const refillSource = attrs.refill_source || "";
@@ -3326,6 +3493,32 @@
             ? `${learnedDays.toFixed(1)} d learned`
             : "";
 
+      const creditTileHtml = showCreditTile
+        ? `
+            <div class="tile" data-entity="${escapeHtml(e.exportRateEntity)}">
+              <div class="bar" style="background:${COLORS.gridExport}"></div>
+              <div class="tile-body">
+                <div class="lbl">Expected export credit</div>
+                <div class="val ${expectedCredit !== null && expectedCredit > 0 ? "surplus" : ""}">${expectedCredit !== null ? formatCurrency(expectedCredit, currency, 2) : "--"}</div>
+                ${creditSub ? `<div class="sub">${escapeHtml(creditSub)}</div>` : ""}
+              </div>
+            </div>
+          `
+        : "";
+
+      const projectedTileHtml = showProjectedTile
+        ? `
+            <div class="tile" data-entity="${escapeHtml(e.dailyNet)}">
+              <div class="bar" style="background:${projectedNet !== null && projectedNet < 0 ? COLORS.battery : COLORS.solar}"></div>
+              <div class="tile-body">
+                <div class="lbl">Projected daily charge</div>
+                <div class="val ${projectedNet !== null && projectedNet < 0 ? "surplus" : ""}">${projectedNet !== null ? formatCurrency(projectedNet, currency, 2) : "--"}</div>
+                ${projectedSub ? `<div class="sub">${escapeHtml(projectedSub)}</div>` : ""}
+              </div>
+            </div>
+          `
+        : "";
+
       const bodyHtml = !hasAny
         ? `<div class="empty">Enable <strong>Battery &amp; overnight load planner</strong> in Sungrow EMS Configure options to populate this card.</div>`
         : `
@@ -3363,6 +3556,8 @@
                 ${sunriseSub ? `<div class="sub">${escapeHtml(sunriseSub)}</div>` : ""}
               </div>
             </div>
+            ${creditTileHtml}
+            ${projectedTileHtml}
           </div>
         `;
 

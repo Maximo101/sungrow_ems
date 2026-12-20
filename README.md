@@ -20,8 +20,9 @@ A **100 % local** Home Assistant integration for Sungrow hybrid inverters and th
 
 ## What's new - Latest
 
-- **v0.2.5 — Marketplace Official release:** official Home Assistant Marketplace / HACS release (HACS & Hassfest CI validation, Marketplace `energy` category and compliant brand assets), plus updated built-in cards (*Energy Distribution*, *Free Energy Window*, redesigned *Live Power Flow*, *Daily Overview*, *Self Sufficiency* free-energy slice, *Energy Breakdown* Year view & EV series), *Total EV charge energy* sensor, and three-phase SH20T polish.
-- **v0.2.4 — Optional battery & overnight load planner + Overnight Planner card:** learns hourly house load (excluding EV charging), optionally integrates external solar forecast entities (such as Solcast PV Forecast) with local self-calibration, and exposes *Predicted overnight load*, *Required overnight SoC*, *Exportable battery surplus*, *Exportable surplus SoC* and *Estimated sunrise SoC* plus a new built-in *Overnight Planner* card.
+- **v0.2.6 — Guarded forced discharge, 10 built-in cards & SH20T polish:** adds opt-in guarded forced discharge (`sungrow_ems.force_discharge_start` / `force_discharge_cancel`, `0xBB`) with the *Peak FiT surplus export* blueprint and Controls/Actions guide; adds two new built-in cards (*Energy Distribution* and *Free Energy Window*) plus upgrades across *Live Power Flow*, *Overnight Planner* (optional expected export credit & projected daily charge tiles), *Daily Overview*, *Self Sufficiency* (free-energy slice), *Energy Bar Chart* (Year view & EV series) and *Electricity Cost*; adds the *Total EV charge energy* sensor; adds a ±5-minute midnight clock-skew failsafe for planner solar calibration and daily energy balances; and includes three-phase SH20T fixes.
+- **v0.2.5 — Marketplace Official release:** official Home Assistant Marketplace / HACS readiness release with HACS & Hassfest CI validation, Marketplace `energy` category, compliant brand assets, sensor/blueprint/diagnostics fixes, and synced documentation.
+- **v0.2.4 — Optional battery & overnight load planner + Overnight Planner card:** learns hourly house load (excluding EV charging), optionally integrates external solar forecast entities (such as Solcast PV Forecast) with local self-calibration, and exposes *Predicted overnight load*, *Required overnight SoC*, *Exportable battery surplus*, *Exportable surplus SoC* and *Estimated sunrise SoC* plus the built-in *Overnight Planner* card.
 
 Full release history is in the [CHANGELOG](CHANGELOG.md).
 
@@ -158,7 +159,7 @@ Sungrow EMS bundles ten self-contained Lovelace cards with no external dependenc
 | **Sungrow EMS: Energy Analysis** | `custom:sungrow-ems-energy-analysis-card` | Daily 00:00–24:00 power chart for Solar, Home, Grid, Battery and optional EV charger / SoC |
 | **Sungrow EMS: Energy Bar Chart** | `custom:sungrow-ems-energy-bar-card` | Day / Week / Month / Year stacked energy bars using HA recorder statistics (Solar, Battery, Grid, optional EV charge) with optional kWh and net cost pills |
 | **Sungrow EMS: Electricity Cost** | `custom:sungrow-ems-cost-card` | Compact summary of live import price, feed-in tariff, net cost today (with supply charge) and yesterday's net cost |
-| **Sungrow EMS: Overnight Planner** | `custom:sungrow-ems-planner-card` | Compact summary of predicted overnight load, required SoC, exportable battery surplus, and estimated sunrise SoC |
+| **Sungrow EMS: Overnight Planner** | `custom:sungrow-ems-planner-card` | Compact summary of predicted overnight load, required SoC, exportable battery surplus, estimated sunrise SoC, and optional expected export credit & projected daily charge tiles |
 | **Sungrow EMS: Free Energy Window** | `custom:sungrow-ems-free-energy-card` | Compact free-energy / capped off-peak window card showing cap progress, used/remaining kWh, live active consumption, grid import, and estimated time to cap |
 
 **How to add them:** open your dashboard, click **Edit Dashboard → Add Card**, and search for **`sungrow`**:

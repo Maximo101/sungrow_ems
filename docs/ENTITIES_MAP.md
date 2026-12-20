@@ -1,6 +1,6 @@
-# Sungrow EMS — entity and register map (v0.2.5)
+# Sungrow EMS — entity and register map (v0.2.6)
 
-Every entity the integration creates, with the register (or formula) behind it. Updated for **v0.2.5** + post-v0.2.5 additions (added *Total EV charge energy* Riemann counter, marked `mb_charge_cutoff_voltage` unsupported on SH-T / SH-RS, optional Battery & overnight load planner, Electricity pricing & cost tracker, Free-energy window tracker, extended firmware strings and forced-charging schedule readback).
+Every entity the integration creates, with the register (or formula) behind it. Updated for **v0.2.6** (added *Total EV charge energy* Riemann counter, guarded forced discharge `0xBB` sharing *Force charge state*, `fit_*` attributes on *Current feed-in tariff*, marked `mb_charge_cutoff_voltage` unsupported on SH-T / SH-RS, optional Battery & overnight load planner, Electricity pricing & cost tracker, Free-energy window tracker, extended firmware strings and forced-charging schedule readback).
 
 Supersedes the v0.1.10 map. What changed in 0.2.0:
 - **Daily consumption** is now the AC energy balance `PV + import − export − 13040 + 13026` (no efficiency factor). The v0.1.10 formula subtracted only PV charging (13012) and multiplied discharge by 0.85.
