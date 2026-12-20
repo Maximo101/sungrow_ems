@@ -141,6 +141,10 @@ BATTERY_POWER_AVERAGE_SECONDS: Final = 120.0
 #: hundreds of hours). Also the idle band for Battery status when the
 #: inverter's power-flow bits (13001) are not available.
 BATTERY_IDLE_POWER_W: Final = 50.0
+#: Grace window (minutes) either side of local midnight so clock drift of up to
+#: ±5 minutes between the inverter and Home Assistant never poisons daily PV
+#: calibration or causes midnight spikes in daily energy balance sensors.
+MIDNIGHT_CLOCK_SKEW_MINUTES: Final = 5
 
 # ---------------------------------------------------------------------------
 # Hub internals

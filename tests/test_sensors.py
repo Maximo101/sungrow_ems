@@ -445,3 +445,114 @@ async def test_diagnostics_redacts_pvoutput_extended_and_payload(
     assert "sensor.my_private_entity" not in text
     assert diag["pvoutput"]["extended_entities"] == "**REDACTED**"
     assert diag["derived"]
+
+
+async def test_derived_engine_midnight_clock_skew_failsafe(
+    hass: HomeAssistant,
+) -> None:
+    """±5 min clock skew around midnight does not spike consumption or latch grid charge."""
+    from datetime import datetime
+    from unittest.mock import patch
+
+    from homeassistant.util import dt as dt_util
+
+    from custom_components.sungrow_ems.derived import (
+        DAILY_EXPORT,
+        DAILY_IMPORT,
+        GRID_EXPORT_SAFE,
+        GRID_IMPORT_SAFE,
+    )
+
+    tz = dt_util.get_default_time_zone()
+    entry = MockConfigEntry(
+        domain="sungrow_ems",
+        title="Sungrow SH10RS",
+        data={
+            "inverter_host": "inverter.test",
+            "ihm_enabled": True,
+            "ihm_host": "ihm.test",
+        },
+        options={},
+        unique_id=SERIAL,
+        version=1,
+        minor_version=4,
+    )
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+
+    engine = entry.runtime_data.derived
+    inv_coord = entry.runtime_data.inverter
+
+    def _set_inv_daily(pv: float, chg: float, chg_pv: float, dis: float) -> None:
+        assert inv_coord.data is not None
+        vals = dict(inv_coord.data.values)
+        vals["mb_daily_pv_generation"] = pv
+        vals["mb_daily_battery_charge"] = chg
+        vals["mb_daily_battery_charge_from_pv"] = chg_pv
+        vals["mb_daily_battery_discharge"] = dis
+        inv_coord.data = type(inv_coord.data)(
+            values=vals,
+            raw=inv_coord.data.raw,
+            updated=inv_coord.data.updated,
+            last_success=inv_coord.data.last_success,
+            consecutive_failures=inv_coord.data.consecutive_failures,
+            last_error=inv_coord.data.last_error,
+            stale_blocks=inv_coord.data.stale_blocks,
+            last_change=inv_coord.data.last_change,
+        )
+
+    # Seed Day 1 at 23:50 with realistic daily totals:
+    # PV=40, Import=30, Export=10, BattChg=20 (PV=15 -> grid=5), BattDis=10
+    # Daily consumption = 40 + 30 - 10 - 20 + 10 = 50.0 kWh.
+    for key in (GRID_IMPORT_SAFE, GRID_EXPORT_SAFE, DAILY_IMPORT, DAILY_EXPORT):
+        engine.mark_ready(key)
+    day1_late = datetime(2026, 12, 19, 23, 50, 0, tzinfo=tz)
+    engine.daily_import.period = day1_late.date()
+    engine.daily_import.value = 30.0
+    engine.daily_export.period = day1_late.date()
+    engine.daily_export.value = 10.0
+    _set_inv_daily(pv=40.0, chg=20.0, chg_pv=15.0, dis=10.0)
+    with patch(
+        "custom_components.sungrow_ems.derived.dt_util.now", return_value=day1_late
+    ):
+        engine._update()
+    assert engine.values["daily_consumption"] == 50.0
+    assert engine.values["daily_battery_charge_from_grid"] == 5.0
+
+    # Case 1 (fast inverter): inverter resets to 0.0 at 23:57:52 while HA daily
+    # import/export are still 30 / 10. Failsafe holds 50.0 kWh until 00:00.
+    day1_skew = datetime(2026, 12, 19, 23, 57, 52, tzinfo=tz)
+    _set_inv_daily(pv=0.0, chg=0.0, chg_pv=0.0, dis=0.0)
+    with patch(
+        "custom_components.sungrow_ems.derived.dt_util.now", return_value=day1_skew
+    ):
+        engine._update()
+    assert engine.values["daily_consumption"] == 50.0
+    assert engine.values["daily_battery_charge_from_grid"] == 5.0
+
+    # Case 2 (slow inverter): HA rolls to Day 2 at 00:02:00 (import/export = 0),
+    # while inverter still reports yesterday's totals (40, 20, 15, 10).
+    # Failsafe zeroes carry-over and prevents _grid_charge_max from latching 5.0.
+    day2_skew = datetime(2026, 12, 20, 0, 2, 0, tzinfo=tz)
+    _set_inv_daily(pv=40.0, chg=20.0, chg_pv=15.0, dis=10.0)
+    with patch(
+        "custom_components.sungrow_ems.derived.dt_util.now", return_value=day2_skew
+    ):
+        engine._update()
+    assert engine.values["daily_consumption"] == 0.0
+    assert engine.values["daily_battery_charge_from_grid"] == 0.0
+
+    # Once the inverter resets to 0.0 at 00:03:00 (or after 00:05:00), Day 2
+    # starts cleanly at 0.0 with no latched grid-charge high-water mark.
+    day2_reset = datetime(2026, 12, 20, 0, 3, 0, tzinfo=tz)
+    _set_inv_daily(pv=0.0, chg=0.0, chg_pv=0.0, dis=0.0)
+    with patch(
+        "custom_components.sungrow_ems.derived.dt_util.now", return_value=day2_reset
+    ):
+        engine._update()
+    assert engine.values["daily_consumption"] == 0.0
+    assert engine.values["daily_battery_charge_from_grid"] == 0.0
+
+    await hass.config_entries.async_unload(entry.entry_id)
+    await hass.async_block_till_done()

@@ -501,3 +501,57 @@ async def test_device_diagnostics_separates_inverter_and_ihm(
 
     await hass.config_entries.async_unload(entry.entry_id)
     await hass.async_block_till_done()
+
+
+def test_solar_calibrator_midnight_clock_skew_failsafe() -> None:
+    """±5 min inverter clock drift around midnight never poisons calibration."""
+    tz = dt_util.get_default_time_zone()
+    cal = SolarCalibrator()
+
+    # Day 1: morning forecast 60 kWh, end-of-day PV reaches 72 kWh (ratio 1.2).
+    cal.observe(
+        datetime(2026, 12, 19, 7, 0, 0, tzinfo=tz),
+        forecast_today_kwh=60.0,
+        actual_pv_kwh=1.5,
+        learning_days=21,
+    )
+    cal.observe(
+        datetime(2026, 12, 19, 20, 0, 0, tzinfo=tz),
+        forecast_today_kwh=60.0,
+        actual_pv_kwh=72.0,
+        learning_days=21,
+    )
+    assert cal.today_actual_pv_kwh == 72.0
+
+    # Fast inverter resets to 0.0 at 23:57:52 (2 min 8 s before HA midnight).
+    # High-water mark must preserve 72.0 kWh instead of overwriting with 0.0.
+    cal.observe(
+        datetime(2026, 12, 19, 23, 57, 52, tzinfo=tz),
+        forecast_today_kwh=60.0,
+        actual_pv_kwh=0.0,
+        learning_days=21,
+    )
+    assert cal.today_actual_pv_kwh == 72.0
+
+    # Slow inverter on Day 2: at 00:02:00 HA has rolled over, but the inverter
+    # still reports yesterday's 72.0 kWh before resetting. Calibration scores
+    # Day 1 at 72/60 = 1.2, and the 00:00-00:04 grace window ignores the stale
+    # 72.0 kWh so it does not latch into Day 2.
+    cal.observe(
+        datetime(2026, 12, 20, 0, 2, 0, tzinfo=tz),
+        forecast_today_kwh=55.0,
+        actual_pv_kwh=72.0,
+        learning_days=21,
+    )
+    assert cal.samples == 1
+    assert cal.ratio == pytest.approx(1.2, abs=1e-3)
+    assert cal.today_actual_pv_kwh is None
+
+    # After 00:05 the inverter has reset to 0.0 and Day 2 tracks normally.
+    cal.observe(
+        datetime(2026, 12, 20, 0, 5, 0, tzinfo=tz),
+        forecast_today_kwh=55.0,
+        actual_pv_kwh=0.0,
+        learning_days=21,
+    )
+    assert cal.today_actual_pv_kwh == 0.0

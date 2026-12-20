@@ -64,6 +64,7 @@ from .const import (
     MAX_PLANNER_LEARNING_DAYS,
     MAX_PLANNER_LOW_SOLAR_KWH,
     MAX_PLANNER_SAFETY_BUFFER_SOC,
+    MIDNIGHT_CLOCK_SKEW_MINUTES,
     MIN_PLANNER_FALLBACK_LOAD_KW,
     MIN_PLANNER_LEARNING_DAYS,
     MIN_PLANNER_SAFETY_BUFFER_SOC,
@@ -426,8 +427,21 @@ class SolarCalibrator:
             self.today_forecast_kwh = round(forecast_today_kwh, 3)
             changed = True
 
-        if actual_pv_kwh is not None and actual_pv_kwh >= 0.0:
-            self.today_actual_pv_kwh = round(actual_pv_kwh, 3)
+        # Allow up to ±5 min clock skew between the inverter and HA:
+        # skip the first 5 min of a new local day (slow inverter may still
+        # report yesterday's daily PV before resetting), and keep the daily
+        # high-water mark so a fast inverter resetting before 00:00 never
+        # overwrites today's PV total with 0.0.
+        if (
+            actual_pv_kwh is not None
+            and actual_pv_kwh >= 0.0
+            and not (
+                local_now.hour == 0 and local_now.minute < MIDNIGHT_CLOCK_SKEW_MINUTES
+            )
+        ):
+            rounded = round(actual_pv_kwh, 3)
+            if self.today_actual_pv_kwh is None or rounded > self.today_actual_pv_kwh:
+                self.today_actual_pv_kwh = rounded
 
         return changed
 

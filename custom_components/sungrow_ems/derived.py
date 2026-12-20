@@ -76,7 +76,7 @@ from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
 import logging
 import time
-from typing import Any, Literal
+from typing import Any, Final, Literal
 
 from homeassistant.components.sensor import (
     RestoreSensor,
@@ -106,6 +106,7 @@ from .const import (
     DOMAIN,
     INTEGRATION_MAX_GAP_SECONDS,
     MAX_BATTERY_CAPACITY,
+    MIDNIGHT_CLOCK_SKEW_MINUTES,
 )
 from .coordinator import (
     SungrowEmsConfigEntry,
@@ -719,6 +720,27 @@ BATTERY_CHARGE_CUMULATIVE = "battery_charge_cumulative"
 DAILY_BATTERY_CHARGE_TOTAL = "daily_battery_charge_total"
 EV_CHARGE_CUMULATIVE = "ev_charge_cumulative"
 
+_DAILY_BALANCE_KEYS: Final[tuple[str, ...]] = (
+    "daily_consumption",
+    "daily_consumption_from_pv",
+    "daily_consumption_from_pv_pct",
+    "daily_export_pct",
+    "battery_charged_from_pv_pct",
+    "self_sufficient",
+    "self_sufficient_pct",
+    "purchased_pct",
+    "daily_battery_charge_from_grid",
+)
+_INVERTER_DAILY_COUNTER_KEYS: Final[tuple[str, ...]] = (
+    "mb_daily_pv_generation",
+    "mb_daily_battery_charge",
+    "mb_daily_battery_charge_from_pv",
+    "mb_daily_battery_discharge",
+    "mb_daily_export_from_pv",
+    "mb_daily_import_energy",
+    "mb_daily_export_energy",
+)
+
 
 class DerivedEngine:
     """Runs the stateful calculators and formulas on every coordinator update.
@@ -753,6 +775,11 @@ class DerivedEngine:
         #: Highest Daily battery charge from grid seen today (it never goes
         #: down within a day).
         self._grid_charge_max: tuple[date, float] | None = None
+        #: Last local date on which non-zero inverter daily counters were seen,
+        #: plus the last daily energy-balance snapshot (for ±5 min midnight
+        #: clock-skew protection).
+        self._inv_daily_seen_date: date | None = None
+        self._prev_daily_balance: dict[str, Any] = {}
         self.capacity_option = float(
             get_option(entry, CONF_BATTERY_CAPACITY, DEFAULT_BATTERY_CAPACITY_OPTION)
         )
@@ -915,7 +942,8 @@ class DerivedEngine:
         trigger: Device | None = None,
         newly_ready: str | None = None,
     ) -> None:
-        today = dt_util.now().date()
+        local_now = dt_util.now()
+        today = local_now.date()
         self.day_start = dt_util.start_of_local_day(today)
         inv = self._inputs(self.inverter)
         ihm = self._inputs(self.ihm)
@@ -969,8 +997,44 @@ class DerivedEngine:
             DAILY_EXPORT: self.meter_value(DAILY_EXPORT),
             DAILY_BATTERY_CHARGE_TOTAL: self.meter_value(DAILY_BATTERY_CHARGE_TOTAL),
         }
+
+        # Guard against ±5 min clock skew between the inverter's midnight reset
+        # and Home Assistant's local midnight.
+        inv_pv = _f(inv.get("mb_daily_pv_generation"))
+        inv_chg = _f(inv.get("mb_daily_battery_charge"))
+        inv_dis = _f(inv.get("mb_daily_battery_discharge"))
+        inv_daily_present = any(v is not None for v in (inv_pv, inv_chg, inv_dis))
+        inv_daily_nonzero = any(
+            v is not None and v > 0.0 for v in (inv_pv, inv_chg, inv_dis)
+        )
+        inv_daily_all_zero = inv_daily_present and not inv_daily_nonzero
+        in_pre_midnight_skew = (
+            local_now.hour == 23
+            and local_now.minute >= 60 - MIDNIGHT_CLOCK_SKEW_MINUTES
+        )
+        in_post_midnight_skew = (
+            local_now.hour == 0 and local_now.minute < MIDNIGHT_CLOCK_SKEW_MINUTES
+        )
+
+        # Slow inverter (00:00-00:04): HA rolled to the new day, but the
+        # inverter still holds yesterday's daily totals. Treat inverter daily
+        # counters as 0 until the inverter resets or the 5-min window elapses.
+        post_midnight_carryover = (
+            in_post_midnight_skew
+            and self._inv_daily_seen_date is not None
+            and self._inv_daily_seen_date != today
+            and inv_daily_nonzero
+        )
+        inv_for_derived: Mapping[str, Any] = inv
+        if post_midnight_carryover:
+            inv_copy = dict(inv)
+            for key in _INVERTER_DAILY_COUNTER_KEYS:
+                if key in inv_copy:
+                    inv_copy[key] = 0.0
+            inv_for_derived = inv_copy
+
         self.values = compute_derived(
-            inv,
+            inv_for_derived,
             ihm,
             meters,
             max_daily=self.max_daily,
@@ -978,14 +1042,41 @@ class DerivedEngine:
             off_grid=self.off_grid,
             average_battery_w=self.battery_average.mean,
         )
+
+        # Fast inverter (23:55-23:59): inverter already reset to 0 while HA
+        # daily import/export still hold today's totals. Hold the last daily
+        # energy-balance snapshot until 00:00:00.
+        if (
+            in_pre_midnight_skew
+            and self._inv_daily_seen_date == today
+            and inv_daily_all_zero
+            and self._prev_daily_balance
+        ):
+            for key, val in self._prev_daily_balance.items():
+                self.values[key] = val
+            return
+
         grid_charge = self.values.get("daily_battery_charge_from_grid")
-        if grid_charge is not None:
+        if grid_charge is not None and not post_midnight_carryover:
             if self._grid_charge_max is None or self._grid_charge_max[0] != today:
                 self._grid_charge_max = (today, grid_charge)
             elif grid_charge < self._grid_charge_max[1]:
                 self.values["daily_battery_charge_from_grid"] = self._grid_charge_max[1]
             else:
                 self._grid_charge_max = (today, grid_charge)
+
+        if post_midnight_carryover:
+            self._prev_daily_balance = {}
+        elif inv_daily_nonzero:
+            self._inv_daily_seen_date = today
+            self._prev_daily_balance = {
+                key: self.values[key]
+                for key in _DAILY_BALANCE_KEYS
+                if key in self.values
+            }
+        elif inv_daily_all_zero and self._inv_daily_seen_date != today:
+            self._inv_daily_seen_date = today
+            self._prev_daily_balance = {}
 
     def meter_value(self, key: str) -> float | None:
         """Current value of a stateful component, None until it is ready."""
