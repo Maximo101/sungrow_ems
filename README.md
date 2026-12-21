@@ -91,7 +91,7 @@ Forced charge and forced discharge are intentionally exposed as **Home Assistant
 
 ## Key metrics
 
-A selection of the entities (some are disabled by default). With an iHomeManager there are 212 (152 without one), plus 2 with PVOutput, 3 with Free-energy window, 8 with Electricity pricing, 5 with Overnight load planner, and 2 to 5 with control on. The full list is in [docs/ENTITIES_MAP.md](docs/ENTITIES_MAP.md). Home Assistant shows each entity with its device name in front, e.g. *SH10RS Daily PV generation* or *iHM Battery SoC*. Entity IDs keep the `sungrow_ems_inverter_` / `sungrow_ems_ihomemanager_` prefixes whatever the devices are called.
+A selection of the entities (some are disabled by default). With an iHomeManager there are 223 (163 without one), plus 2 with PVOutput, 3 with Free-energy window, 8 with Electricity pricing, 5 with Overnight load planner, and 2 to 5 with control on. The full list is in [docs/ENTITIES_MAP.md](docs/ENTITIES_MAP.md). Home Assistant shows each entity with its device name in front, e.g. *SH10RS Daily PV generation* or *iHM Battery SoC*. Entity IDs keep the `sungrow_ems_inverter_` / `sungrow_ems_ihomemanager_` prefixes whatever the devices are called.
 
 | Metric | Entity | Unit | Source |
 |---|---|---|---|

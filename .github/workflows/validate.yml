@@ -7,7 +7,39 @@ on:
     - cron: "0 0 * * *"
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 jobs:
+  test-and-lint:
+    name: Tests, Lint & Safety Checks
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Set up Python 3.13
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      - name: Install test dependencies
+        run: pip install -r requirements_test.txt
+
+      - name: Run pytest
+        run: pytest -q
+
+      - name: Run ruff check and format
+        run: |
+          ruff check .
+          ruff format --check .
+
+      - name: Check Lovelace card JS syntax
+        run: node --check custom_components/sungrow_ems/frontend/sungrow-ems-cards.js
+
+      - name: Run precheck safety gate
+        run: bash precheck.sh
+
   validate-hacs:
     name: HACS Validation
     runs-on: ubuntu-latest

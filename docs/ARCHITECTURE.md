@@ -26,7 +26,7 @@ flowchart LR
         ENG["DerivedEngine<br/>derived.py"]
         TRK["Optional trackers (read-only)<br/>free_energy.py · pricing.py · planner.py"]
         ENT["Entities<br/>sensor / binary_sensor / number / select"]
-        FE["Built-in Lovelace cards (9)<br/>frontend.py + sungrow-ems-cards.js"]
+        FE["Built-in Lovelace cards (10)<br/>frontend.py + sungrow-ems-cards.js"]
         CTL["SungrowController (opt-in)<br/>controller.py + force_charge.py"]
         WR["SafeWriter<br/>writer.py"]
         PVO["PVOutputUploader<br/>pvoutput.py (optional)"]
@@ -73,9 +73,9 @@ Layers, bottom to top:
 | Calculation | `derived.py` | yes (entities) | Pure calculators (`SpikeFilter`, `DailyMeter`, `LeftRiemann`, `PowerAverager`, `compute_derived`) + `DerivedEngine` + derived entities |
 | Optional trackers (read-only) | `free_energy.py`, `pricing.py`, `planner.py` | yes | `FreeEnergyTracker` (capped off-peak window), `PricingTracker` (ToU import/FiT tariffs & cost totals), `BatteryPlanner` (hourly EMA load learner, optional external solar forecast + self-calibration) |
 | Control (opt-in) | `controller.py`, `force_charge.py` | yes | `SungrowController` (writer wiring, bounds helpers, AC22 reads), `ForceChargeManager` (state machine, persisted session, restore) |
-| Presentation | `sensor_types.py`, `sensor.py`, `binary_sensor.py`, `number.py`, `select.py`, `entity.py`, `frontend.py`, `frontend/sungrow-ems-cards.js` | yes | Entity descriptions, naming, availability; auto-registered zero-dependency Lovelace card bundle (9 cards) with content-hashed cache busting |
+| Presentation | `sensor_types.py`, `sensor.py`, `binary_sensor.py`, `number.py`, `select.py`, `entity.py`, `frontend.py`, `frontend/sungrow-ems-cards.js` | yes | Entity descriptions, naming, availability; auto-registered zero-dependency Lovelace card bundle (10 cards) with content-hashed cache busting |
 | Cloud (optional) | `pvoutput.py` | yes | Reads snapshots, builds payloads, schedules uploads |
-| Setup/UI | `__init__.py`, `config_flow.py`, `diagnostics.py` | yes | Wiring, flows, migrations, actions, entry & per-device diagnostics |
+| Setup/UI | `__init__.py`, `config_flow.py`, `diagnostics.py` | yes | Wiring, flows, migrations, actions, entry & per-device diagnostics (with passive plausibility cross-checks) |
 
 `registers.py`, `profiles.py`, `modbus.py` and `writer.py` have no Home Assistant imports by design, so they can be tested against the fake client in `tests/conftest.py`, the in-memory hub in `tests/test_writer.py`, or the Modbus TCP mock in `tests/mock_modbus_server.py`.
 
@@ -187,7 +187,7 @@ All state is in memory on the event loop, except what restore-state entities and
 | `FreeEnergyTracker` | `used_kwh`, `period`, `last_source`, `_ready` | per load; **restored** via `FreeEnergyUsedSensor` (`RestoreSensor`) |
 | `PricingTracker` | `daily_import_cost`, `daily_export_credit`, `yesterday_net_cost`, `total_electricity_cost`, `total_export_credit`, cap counters, `period`, `supply_applied_date`, `_ready` | per load; **restored** via `PricingDailyImportCostSensor` (`RestoreSensor`) |
 | `BatteryPlanner` | `profile` (24 h weekday/weekend EMA buckets + counts), `calibrator` (PV forecast ratio + samples), current-hour accumulator, `metrics`, `refill` | profile & calibrator persisted in `.storage/sungrow_ems.planner.<entry_id>` (saved on hour roll, calibration change, unload and HA stop) |
-| `SafeWriter` | per-target lock, last write time, 24 h write history; write log (last 50) | per entry load (budgets start fresh after a restart) |
+| `SafeWriter` | per-target lock, last write time, 24 h write history; write log (last 50) | 24 h write timestamps persisted in `.storage/sungrow_ems.write_budget.<entry_id>` via `SungrowController` (cooldowns start fresh on load) |
 | `ForceChargeManager` | `state`, `session` (method, target, power, previous settings, applied steps, schedule record), `last_reason` | session persisted in `.storage/sungrow_ems.force_charge.<entry_id>` while active |
 | Restore-state entities | `SungrowSafeTotalSensor`, `SungrowDailyMeterSensor`, `SungrowIntegralSensor`, `PVOutputLastUploadSensor`, `FreeEnergyUsedSensor`, `PricingDailyImportCostSensor` | HA restore-state storage |
 | `PVOutputUploader` | `last_success`, `last_result`, rate limit fields, `blocked_until`, donation fields, `_peak` | per load |
@@ -258,7 +258,7 @@ sequenceDiagram
     C-->>E: ServiceValidationError (refused) / HomeAssistantError (failed)
 ```
 
-Forced charge (`force_charge.py`): read every setting the method touches fresh (FC03), persist the session, apply in order (iHM: 8026 power → 8025 0xAA → 8024 = 5), monitor SoC, then restore in reverse order (mode first) with `restore=True`. Ends on target, timeout, cancel, HA stop or unload; a stored session is restored at the next setup. If the mode changes outside HA for 2 polls in a row, it stops without writing back. A failed restore keeps the session, raises a persistent notification and retries every 60 s.
+Forced charge / discharge (`force_charge.py`): read every setting the method touches fresh (FC03), persist the session, apply in order (iHM: 8026 power → 8025 0xAA charge or 0xBB discharge → 8024 = 5), monitor SoC, then restore in reverse order (mode first) with `restore=True`. Ends on target, timeout, cancel, HA stop or unload; a stored session is restored at the next setup. If the mode changes outside HA for 2 polls in a row, it stops without writing back. A failed restore keeps the session, raises a persistent notification and retries every 60 s.
 
 ## 8. Error handling and retry boundaries
 
@@ -345,15 +345,15 @@ Unique ID: `{entry_id}_{key}_ems`. Device identifier: `(sungrow_ems, f"{entry.un
 
 Ordered by impact. Items resolved in the final 0.2.0 are kept struck through for history.
 
-1. **Control is untested on hardware.** Every write path is covered by tests (fake client, in-memory hub, and the real pymodbus client against the mock server), but the planned hardware tests (Backup reserve change, hold and restore; forced charge) have not been run. In particular: whether iHM Compulsory mode (8024 = 5) charges from grid at 8026 kW behind this firmware, how fast the reserve method charges, and whether writing 8048 = 0xA7 restores the app's time plan.
+1. **Control hardware coverage:** `ihm_charger_mode`, `ihm_ems_mode`, `force_charge_start` (`ihm_compulsory` + auto-restore) and `force_discharge_start` (`ihm_compulsory` `0xBB` + reverse-order restore) are live-verified on SH20T + iHM `P023`. `method: reserve` (13100) and `8048 = 0xA7` time-plan restore remain optional/unverified on hardware.
 2. **iHM 8024 codes for the app's AI mode and Time plan are unknown.** They show as `unknown` with `raw_code` and `raw_hex` attributes; a forced charge refuses to start from an unmapped mode unless "Allow unverified writes" is on.
 3. ~~Daily consumption formula under validation~~ — **resolved in 0.2.0**: `pv + import − export − 13040 + 13026`, no efficiency (validated within 1–2 % of the iHM load integral, 19–20 Nov 2026).
 4. ~~`discharge_efficiency` option obsolete~~ — **resolved in 0.2.0**: removed by the 1.3 → 1.4 migration.
 5. ~~`daily_battery_charge_from_grid` flickers by 0.1 kWh~~ — **resolved in 0.2.0**: never decreases within a day (`DerivedEngine._grid_charge_max`).
 6. **Inverter replacement**: on the same host and port no action is needed: after a restart the device registry shows the new model and serial, entity unique IDs are unchanged, and the lifetime counters (`total_increasing`) drop to the new inverter's values, which Home Assistant's statistics treat as a meter reset (`tests/test_inverter_swap.py`). On a new address, **Reconfigure** asks for an explicit "inverter replaced" confirmation (`reconfigure_replaced` step) and keeps the entry unique ID (the first inverter's serial). A swap *without* a restart is handled too: when the profile changes, `SungrowEmsCoordinator._apply_profile` clears the fail streak of blocks the new profile skips and drops the last values of `ModelProfile.excluded_keys` (skipped blocks plus unsupported keys). Only the first poll after the change reads MPPT 4 with the old profile (one transient rejection).
-7. **Write budgets are in memory**: the 24 h budget restarts with Home Assistant. Restores skip the cooldown and budget checks, but they are still recorded: a restore starts a new cooldown and counts towards the 24 h budget of later normal writes.
+7. ~~Write budgets are in memory~~ — **resolved (Unreleased)**: 24 h write budgets persist across restarts in `.storage/sungrow_ems.write_budget.<entry_id>`, and priority restores count towards the 24 h budget without triggering a cooldown block.
 8. ~~`PowerAverager` is sample-weighted, not time-weighted~~ — **resolved in 0.2.1**: now time-weighted by elapsed seconds.
-9. **Single-phase assumptions left**: PVOutput v6 uses phase A voltage; iHM meter phase B/C sensors stay disabled by default. Inverter phase B/C are handled by the profile.
+9. ~~Single-phase assumptions left~~ — **resolved in 0.2.6 / Unreleased**: PVOutput `v6` falls back to inverter phase A voltage on three-phase iHM installs, and iHM meter phase B/C sensors (`ihm_meter_voltage_b/c`, `ihm_meter_phase_a/b/c_power`) are now in `THREE_PHASE_KEYS`.
 10. **`mb_battery_power` sign** still carries a "confirm against 13001 bits" note in `registers.py`.
 11. ~~iHM 8052 validation noise while 8051 is off~~ — **resolved in 0.2.1 / 0.2.2**: `coordinator.py` ignores `8052` invalid readings whenever `8051 != 0xAA`.
 12. ~~Deprecated device registry lookup~~ — **resolved in 0.2.1**: `coordinator.py` uses `device_registry.async_get_device_by_identifier` when available (HA 2026.10+), falling back to `async_get_device` on older test HA.

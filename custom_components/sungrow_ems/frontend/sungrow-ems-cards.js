@@ -2825,7 +2825,7 @@
         const pills = [`<span class="pill">PV ${pvSum.toFixed(1)} kWh</span>`];
         if (costSum !== null || creditSum !== null) {
           const net = (costSum || 0) - (creditSum || 0);
-          pills.push(`<span class="pill ${net < 0 ? "credit" : ""}">Net ${formatCurrency(net, currency)}</span>`);
+          pills.push(`<span class="pill ${net < 0 ? "credit" : ""}">Net ${escapeHtml(formatCurrency(net, currency))}</span>`);
         }
         summaryHtml = `<div class="pills">${pills.join("")}</div>`;
       }
@@ -3041,28 +3041,28 @@
               <div class="bar" style="background:${COLORS.grid}"></div>
               <div>
                 <div class="lbl">Current price${pricePeriod ? ` · ${escapeHtml(pricePeriod.replace("_", " "))}` : ""}</div>
-                <div class="val">${priceVal !== null ? `${formatCurrency(priceVal, currency, 3)}<span class="u">/kWh</span>` : "--"}</div>
+                <div class="val">${priceVal !== null ? `${escapeHtml(formatCurrency(priceVal, currency, 3))}<span class="u">/kWh</span>` : "--"}</div>
               </div>
             </div>
             <div class="tile" data-entity="${escapeHtml(e.fit)}">
               <div class="bar" style="background:${COLORS.gridExport}"></div>
               <div>
                 <div class="lbl">Feed-in tariff${fitPeriod ? ` · ${escapeHtml(fitPeriod.replace("_", " "))}` : ""}</div>
-                <div class="val">${fitVal !== null ? `${formatCurrency(fitVal, currency, 3)}<span class="u">/kWh</span>` : "--"}</div>
+                <div class="val">${fitVal !== null ? `${escapeHtml(formatCurrency(fitVal, currency, 3))}<span class="u">/kWh</span>` : "--"}</div>
               </div>
             </div>
             <div class="tile" data-entity="${escapeHtml(e.today)}">
               <div class="bar" style="background:${todayVal !== null && todayVal < 0 ? COLORS.battery : COLORS.solar}"></div>
               <div>
                 <div class="lbl">Net cost today</div>
-                <div class="val ${todayVal !== null && todayVal < 0 ? "credit" : ""}">${formatCurrency(todayVal, currency, 2)}</div>
+                <div class="val ${todayVal !== null && todayVal < 0 ? "credit" : ""}">${escapeHtml(formatCurrency(todayVal, currency, 2))}</div>
               </div>
             </div>
             <div class="tile" data-entity="${escapeHtml(e.yesterday)}">
               <div class="bar" style="background:${yestVal !== null && yestVal < 0 ? COLORS.battery : COLORS.grid}"></div>
               <div>
                 <div class="lbl">Yesterday net</div>
-                <div class="val ${yestVal !== null && yestVal < 0 ? "credit" : ""}">${formatCurrency(yestVal, currency, 2)}</div>
+                <div class="val ${yestVal !== null && yestVal < 0 ? "credit" : ""}">${escapeHtml(formatCurrency(yestVal, currency, 2))}</div>
               </div>
             </div>
           </div>
@@ -3499,7 +3499,7 @@
               <div class="bar" style="background:${COLORS.gridExport}"></div>
               <div class="tile-body">
                 <div class="lbl">Expected export credit</div>
-                <div class="val ${expectedCredit !== null && expectedCredit > 0 ? "surplus" : ""}">${expectedCredit !== null ? formatCurrency(expectedCredit, currency, 2) : "--"}</div>
+                <div class="val ${expectedCredit !== null && expectedCredit > 0 ? "surplus" : ""}">${expectedCredit !== null ? escapeHtml(formatCurrency(expectedCredit, currency, 2)) : "--"}</div>
                 ${creditSub ? `<div class="sub">${escapeHtml(creditSub)}</div>` : ""}
               </div>
             </div>
@@ -3512,7 +3512,7 @@
               <div class="bar" style="background:${projectedNet !== null && projectedNet < 0 ? COLORS.battery : COLORS.solar}"></div>
               <div class="tile-body">
                 <div class="lbl">Projected daily charge</div>
-                <div class="val ${projectedNet !== null && projectedNet < 0 ? "surplus" : ""}">${projectedNet !== null ? formatCurrency(projectedNet, currency, 2) : "--"}</div>
+                <div class="val ${projectedNet !== null && projectedNet < 0 ? "surplus" : ""}">${projectedNet !== null ? escapeHtml(formatCurrency(projectedNet, currency, 2)) : "--"}</div>
                 ${projectedSub ? `<div class="sub">${escapeHtml(projectedSub)}</div>` : ""}
               </div>
             </div>

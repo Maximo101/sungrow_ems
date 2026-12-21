@@ -419,14 +419,14 @@ All families from protocol Table 10, as `profile_for()` builds them:
 
 | Family | Phases | MPPTs | Skipped blocks | Unsupported keys |
 |---|---|---|---|---|
-| SH3.0-6.0RS | 1 | 2 | `inv_mppt4` | — |
-| SH8.0-10RS | 1 | 4 | — | `mb_charge_cutoff_voltage` |
-| SH5.0-10RT | 3 | 2 | `inv_mppt4` | — |
+| SH3.0-6.0RS | 1 | 2 | `inv_mppt4`, `inv_hold_pv_limit` | — |
+| SH8.0-10RS | 1 | 4 | `inv_hold_pv_limit` | `mb_charge_cutoff_voltage` |
+| SH5.0-10RT | 3 | 2 | `inv_mppt4`, `inv_hold_pv_limit` | — |
 | SH5-25T | 3 | 2 (SH5T–SH12T), 3 (SH15T–SH25T) | `inv_mppt4` | `mb_battery_capacity_13039`, `mb_charge_cutoff_voltage` |
-| MG5-12RL | 1 | 2 or 3 | `inv_mppt4` | 13039, `mb_drm_state`, 13088–13090 |
-| SH3-10RL | 1 | 2 or 3 | `inv_mppt4` | 13039, `mb_drm_state`, 13088–13090 |
-| SH50-125CX | 3 | 10 | — | — |
-| MG10-25TL | 3 | 3 | `inv_mppt4` | 13039 |
+| MG5-12RL | 1 | 2 or 3 | `inv_mppt4`, `inv_hold_pv_limit` | 13039, `mb_drm_state`, 13088–13090 |
+| SH3-10RL | 1 | 2 or 3 | `inv_mppt4`, `inv_hold_pv_limit` | 13039, `mb_drm_state`, 13088–13090 |
+| SH50-125CX | 3 | 10 | `inv_hold_pv_limit` | — |
+| MG10-25TL | 3 | 3 | `inv_mppt4`, `inv_hold_pv_limit` | 13039 |
 
 Phases come from the family (IR 5002 is not used). Every known family gets the same inverter write targets (13100, 13050–13052); 13050–13052 are only used by the `inverter_compulsory` forced charge, which is refused when an iHM is configured.
 
@@ -461,5 +461,4 @@ The profile follows IR 5000 while Home Assistant runs. When the model changes (i
 | IR 21216–21322 (AC22 unit) | AC22E device. Planned (only 21203 / 21263 are used, by control) |
 | HR 13001 | DO configuration: not supported on SH3.0-10RS; supported on SH-T |
 | HR 13017 | Forced startup under low SoC: a one-shot command; nothing useful to read |
-| HR 13018 | PV power limitation: SH-T series only |
 | HR 13002–13016, 33274 | Load control: needs the DO port |
