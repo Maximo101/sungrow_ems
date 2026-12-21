@@ -598,6 +598,22 @@ INVERTER_SENSORS: tuple[SungrowSensorEntityDescription, ...] = (
         diagnostic=True,
         icon="mdi:battery-sync",
     ),
+    _d(
+        "mb_firmware_sub_1",
+        "Firmware sub-version 1",
+        "text",
+        enabled=False,
+        diagnostic=True,
+        icon="mdi:chip",
+    ),
+    _d(
+        "mb_firmware_sub_2",
+        "Firmware sub-version 2",
+        "text",
+        enabled=False,
+        diagnostic=True,
+        icon="mdi:chip",
+    ),
 )
 
 # ---------------------------------------------------------------------------
@@ -605,6 +621,13 @@ INVERTER_SENSORS: tuple[SungrowSensorEntityDescription, ...] = (
 # ---------------------------------------------------------------------------
 
 INVERTER_SETTING_SENSORS: tuple[SungrowSensorEntityDescription, ...] = (
+    _d(
+        "mb_pv_power_limitation",
+        "PV power limitation",
+        "enum",
+        enabled=False,
+        diagnostic=True,
+    ),
     _d("mb_ems_mode", "EMS mode (inverter)", "enum", diagnostic=True, icon="mdi:cog"),
     _d(
         "mb_charge_discharge_command",

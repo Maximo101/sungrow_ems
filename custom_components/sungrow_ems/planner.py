@@ -636,6 +636,7 @@ class PlannerMetrics:
     usable_capacity_kwh: float | None
     backup_reserve_soc: float | None
     max_soc: float | None
+    battery_soh: float | None = None
 
 
 def compute_planner_metrics(
@@ -647,13 +648,14 @@ def compute_planner_metrics(
     max_soc: float | None,
     backup_reserve_soc: float | None,
     safety_buffer_soc: float,
+    soh: float | None = None,
 ) -> PlannerMetrics:
     """Compute Required overnight SoC, Exportable surplus and Sunrise SoC.
 
     Divides predicted kWh load by usable battery capacity
-    (``capacity * (MaxSoC - MinSoC) / 100``, matching ``derived.battery_energy``)
-    so SoC requirements stay slightly conservative and consistent with
-    ``Battery usable energy``.
+    (``capacity * (MaxSoC - MinSoC) / 100 * (SoH / 100)``, matching
+    ``derived.battery_energy``) so SoC requirements stay conservative and
+    consistent with ``Battery usable energy``.
     """
     predicted = round(max(0.0, predicted_load_kwh), 2)
     energy = battery_energy(
@@ -663,6 +665,7 @@ def compute_planner_metrics(
         max_soc=max_soc,
         reserve_soc=backup_reserve_soc,
         off_grid=False,
+        soh=soh,
     )
     if energy is None or energy.usable_capacity <= 0 or soc is None:
         return PlannerMetrics(
@@ -674,6 +677,7 @@ def compute_planner_metrics(
             usable_capacity_kwh=None,
             backup_reserve_soc=backup_reserve_soc,
             max_soc=max_soc,
+            battery_soh=None,
         )
 
     effective_max = 100.0 if max_soc is None else _clamp(max_soc, 0.0, 100.0)
@@ -699,6 +703,7 @@ def compute_planner_metrics(
         usable_capacity_kwh=round(usable_cap, 2),
         backup_reserve_soc=round(effective_reserve, 1),
         max_soc=round(effective_max, 1),
+        battery_soh=energy.soh,
     )
 
 
@@ -883,8 +888,15 @@ class BatteryPlanner:
 
     def _battery_inputs(
         self,
-    ) -> tuple[float | None, float | None, float | None, float | None, float | None]:
-        """Return ``(soc, capacity_kwh, min_soc, max_soc, backup_reserve_soc)``."""
+    ) -> tuple[
+        float | None,
+        float | None,
+        float | None,
+        float | None,
+        float | None,
+        float | None,
+    ]:
+        """Return ``(soc, capacity_kwh, min_soc, max_soc, backup_reserve_soc, soh)``."""
         inv = self.runtime.inverter.data
         ihm = self.runtime.ihm.data if self.runtime.ihm is not None else None
         soc = inv.get_float("mb_battery_soc") if inv is not None else None
@@ -895,12 +907,13 @@ class BatteryPlanner:
         reserve_soc = (
             inv.get_float("mb_backup_reserve_soc") if inv is not None else None
         )
+        soh = inv.get_float("mb_battery_soh") if inv is not None else None
         capacity = (
             self.runtime.derived.battery_capacity
             if self.runtime.derived is not None
             else None
         )
-        return soc, capacity, min_soc, max_soc, reserve_soc
+        return soc, capacity, min_soc, max_soc, reserve_soc, soh
 
     def _daily_pv_kwh(self) -> float | None:
         inv = self.runtime.inverter.data
@@ -1002,7 +1015,7 @@ class BatteryPlanner:
             fallback_kw=self.settings.fallback_load_kw,
             weekend_split=self.settings.weekend_split,
         )
-        soc, capacity, min_soc, max_soc, reserve_soc = self._battery_inputs()
+        soc, capacity, min_soc, max_soc, reserve_soc, soh = self._battery_inputs()
         self.metrics = compute_planner_metrics(
             predicted_load_kwh=predicted_kwh,
             soc=soc,
@@ -1011,6 +1024,7 @@ class BatteryPlanner:
             max_soc=max_soc,
             backup_reserve_soc=reserve_soc,
             safety_buffer_soc=self.settings.safety_buffer_soc,
+            soh=soh,
         )
 
         if dirty:
@@ -1044,6 +1058,7 @@ class BatteryPlanner:
             "usable_capacity_kwh": (
                 metrics.usable_capacity_kwh if metrics is not None else None
             ),
+            "battery_soh": (metrics.battery_soh if metrics is not None else None),
             "forecast_today_kwh": self.calibrated_forecast_today_kwh,
             "forecast_tomorrow_kwh": self.calibrated_forecast_tomorrow_kwh,
             "calibration_enabled": self.settings.calibration_enabled,

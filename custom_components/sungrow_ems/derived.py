@@ -72,7 +72,7 @@ from __future__ import annotations
 
 from collections import deque
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import date, datetime, timedelta
 import logging
 import time
@@ -114,6 +114,7 @@ from .coordinator import (
     get_option,
 )
 from .entity import SungrowNamedEntity, make_unique_id
+from .profiles import THREE_PHASE_KEYS
 from .registers import POWER_FLOW_BITS, RUNNING_STATE_OFF_GRID, Device, decode_bits
 from .sensor_types import ENERGY_KWH_PRESET, PERCENT_PRESET, POWER_W_PRESET
 
@@ -435,12 +436,14 @@ def battery_status(flow_code: Any, battery_w: float | None) -> str | None:
 class BatteryEnergy:
     """Battery energy figures in kWh, all derived from live readings."""
 
-    usable_capacity: float  # rated capacity x (Max SoC - Min SoC)
+    usable_capacity: float  # rated capacity x (Max SoC - Min SoC) x (SoH / 100)
     stored: float  # above Min SoC
     usable: float  # above the discharge floor
     to_full: float  # still to charge before Max SoC
     floor: str  # FLOOR_BACKUP_RESERVE or FLOOR_MIN_SOC
     limits_known: bool  # Min SoC and Max SoC were both read
+    soh: float | None = None  # Battery State of Health (%), when available
+    soh_applied: bool = False  # True when usable_capacity was scaled by SoH
 
 
 def battery_energy(
@@ -451,6 +454,7 @@ def battery_energy(
     max_soc: float | None,
     reserve_soc: float | None,
     off_grid: bool | None,
+    soh: float | None = None,
 ) -> BatteryEnergy | None:
     """Energy in the battery, from the reported SoC and the rated capacity.
 
@@ -458,6 +462,10 @@ def battery_energy(
     capacity it refers to is the rated capacity scaled by that window. If the
     two limits cannot be read, the full rated capacity is used and
     ``limits_known`` is False.
+
+    When Battery State of Health (``soh``, 0 < soh <= 100) is available,
+    ``usable_capacity`` is also scaled by ``soh / 100`` so energy and time
+    estimates reflect actual degraded capacity.
 
     Discharging stops at the Backup reserve SoC while the grid is up; the
     reserve is only released in off-grid (backup) operation. An unknown grid
@@ -470,7 +478,9 @@ def battery_energy(
     if limits_known:
         assert min_soc is not None and max_soc is not None
         window = (max_soc - min_soc) / 100
-    usable_capacity = capacity * window
+    soh_applied = soh is not None and 0.0 < soh <= 100.0
+    health_factor = (soh / 100.0) if soh_applied and soh is not None else 1.0
+    usable_capacity = capacity * window * health_factor
     level = min(max(soc, 0.0), 100.0)
     reserve = 0.0
     if not off_grid and reserve_soc is not None:
@@ -482,6 +492,8 @@ def battery_energy(
         to_full=usable_capacity * (100.0 - level) / 100,
         floor=FLOOR_BACKUP_RESERVE if reserve > 0 else FLOOR_MIN_SOC,
         limits_known=limits_known,
+        soh=soh if soh_applied else None,
+        soh_applied=soh_applied,
     )
 
 
@@ -660,6 +672,7 @@ def compute_derived(
         max_soc=_f(inv.get("mb_max_soc")),
         reserve_soc=_f(inv.get("mb_backup_reserve_soc")),
         off_grid=off_grid,
+        soh=_f(inv.get("mb_battery_soh")),
     )
     average_w = battery_w if average_battery_w is None else average_battery_w
     to_full = to_empty = None
@@ -685,6 +698,8 @@ def compute_derived(
             "max_soc": _f(inv.get("mb_max_soc")),
             "backup_reserve_soc": _f(inv.get("mb_backup_reserve_soc")),
             "soc_limits_known": energy.limits_known,
+            "battery_soh": energy.soh,
+            "soh_applied": energy.soh_applied,
         }
         details[BATTERY_TIME_TO_FULL] = {
             "energy_to_full_kwh": round(energy.to_full, 2),
@@ -696,6 +711,23 @@ def compute_derived(
             "discharge_floor": energy.floor,
         }
     out["battery_details"] = details
+
+    # --- Per-MPPT power, per-phase AC power, inverter conversion loss -------
+    for idx in (1, 2, 3, 4):
+        v = _f(inv.get(f"mb_mppt{idx}_voltage"))
+        c = _f(inv.get(f"mb_mppt{idx}_current"))
+        out[f"mppt{idx}_power"] = None if v is None or c is None else round(v * c)
+    for phase in ("a", "b", "c"):
+        v = _f(inv.get(f"mb_phase_{phase}_voltage"))
+        c = _f(inv.get(f"mb_phase_{phase}_current"))
+        out[f"phase_{phase}_power"] = None if v is None or c is None else round(v * c)
+    dc_w = _f(inv.get("mb_total_dc_power"))
+    ac_w = _f(inv.get("mb_total_active_power"))
+    if dc_w is None or battery_w is None or ac_w is None:
+        out["inverter_conversion_loss"] = None
+    else:
+        out["inverter_conversion_loss"] = max(round(dc_w + battery_w - ac_w), 0)
+
     for slot in (1, 2):
         out[f"forced_charge_window_{slot}"] = format_forced_charge_window(
             _f(inv.get(f"mb_forced_charge_{slot}_start_hour")),
@@ -1369,6 +1401,66 @@ DERIVED_SENSORS: tuple[SungrowDerivedSensorEntityDescription, ...] = (
         entity_category=EntityCategory.DIAGNOSTIC,
         icon="mdi:calendar-clock",
     ),
+    SungrowDerivedSensorEntityDescription(
+        key="mppt1_power",
+        name="MPPT1 power",
+        device=Device.INVERTER,
+        icon="mdi:solar-power",
+        **_POWER,
+    ),
+    SungrowDerivedSensorEntityDescription(
+        key="mppt2_power",
+        name="MPPT2 power",
+        device=Device.INVERTER,
+        icon="mdi:solar-power",
+        **_POWER,
+    ),
+    SungrowDerivedSensorEntityDescription(
+        key="mppt3_power",
+        name="MPPT3 power",
+        device=Device.INVERTER,
+        icon="mdi:solar-power",
+        **_POWER,
+    ),
+    SungrowDerivedSensorEntityDescription(
+        key="mppt4_power",
+        name="MPPT4 power",
+        device=Device.INVERTER,
+        entity_registry_enabled_default=False,
+        icon="mdi:solar-power",
+        **_POWER,
+    ),
+    SungrowDerivedSensorEntityDescription(
+        key="phase_a_power",
+        name="Phase A power",
+        device=Device.INVERTER,
+        icon="mdi:flash",
+        **_POWER,
+    ),
+    SungrowDerivedSensorEntityDescription(
+        key="phase_b_power",
+        name="Phase B power",
+        device=Device.INVERTER,
+        entity_registry_enabled_default=False,
+        icon="mdi:flash",
+        **_POWER,
+    ),
+    SungrowDerivedSensorEntityDescription(
+        key="phase_c_power",
+        name="Phase C power",
+        device=Device.INVERTER,
+        entity_registry_enabled_default=False,
+        icon="mdi:flash",
+        **_POWER,
+    ),
+    SungrowDerivedSensorEntityDescription(
+        key="inverter_conversion_loss",
+        name="Inverter conversion loss",
+        device=Device.INVERTER,
+        entity_category=EntityCategory.DIAGNOSTIC,
+        icon="mdi:lightning-bolt-outline",
+        **_POWER,
+    ),
 )
 
 
@@ -1690,12 +1782,15 @@ def async_build_derived_sensors(
     }
 
     entities: list[SensorEntity] = []
+    three_phase = runtime.inverter.profile.three_phase
     for description in DERIVED_SENSORS:
         if description.requires_ihm and not engine.has_ihm:
             continue
         coordinator = runtime.coordinator_for(description.device)
         if coordinator is None:
             continue
+        if three_phase and description.key in THREE_PHASE_KEYS:
+            description = replace(description, entity_registry_enabled_default=True)
 
         if description.kind in ("spike", "meter", "integral"):
             unique_id = make_unique_id(entry, description.key)

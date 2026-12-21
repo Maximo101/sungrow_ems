@@ -39,10 +39,10 @@ PACKAGE = Path(sensor_types.__file__).parent
 
 
 def test_entity_counts() -> None:
-    # 178 register sensors + 2 poll status + 27 derived + 3 binary
-    # + 2 connection = 212
-    assert len(SENSOR_DESCRIPTIONS) == 178 == len(REGISTERS_BY_KEY)
-    assert len(DERIVED_SENSORS) == 27
+    # 181 register sensors + 2 poll status + 35 derived + 3 binary
+    # + 2 connection = 223
+    assert len(SENSOR_DESCRIPTIONS) == 181 == len(REGISTERS_BY_KEY)
+    assert len(DERIVED_SENSORS) == 35
     assert len(BINARY_SENSORS) == 3
     keys = [d.key for d in (*SENSOR_DESCRIPTIONS, *DERIVED_SENSORS, *BINARY_SENSORS)]
     assert len(keys) == len(set(keys))
@@ -556,3 +556,78 @@ async def test_derived_engine_midnight_clock_skew_failsafe(
 
     await hass.config_entries.async_unload(entry.entry_id)
     await hass.async_block_till_done()
+
+
+def test_battery_energy_scales_with_soh() -> None:
+    """Battery State of Health (SoH) scales usable capacity and energy figures."""
+    base = battery_energy(
+        80.0,
+        44.8,
+        min_soc=5.0,
+        max_soc=100.0,
+        reserve_soc=6.0,
+        off_grid=False,
+    )
+    assert base is not None
+    assert base.soh is None
+    assert base.soh_applied is False
+    assert base.usable_capacity == pytest.approx(44.8 * 0.95)
+
+    aged = battery_energy(
+        80.0,
+        44.8,
+        min_soc=5.0,
+        max_soc=100.0,
+        reserve_soc=6.0,
+        off_grid=False,
+        soh=95.0,
+    )
+    assert aged is not None
+    assert aged.soh == 95.0
+    assert aged.soh_applied is True
+    assert aged.usable_capacity == pytest.approx(44.8 * 0.95 * 0.95)
+    assert aged.usable == pytest.approx(base.usable * 0.95)
+    assert aged.stored == pytest.approx(base.stored * 0.95)
+    assert aged.to_full == pytest.approx(base.to_full * 0.95)
+
+
+def test_derived_mppt_phase_and_conversion_loss() -> None:
+    """Derived per-MPPT power, per-phase AC power and inverter conversion loss."""
+    out = compute_derived(
+        {
+            "mb_mppt1_voltage": 167.4,
+            "mb_mppt1_current": 11.5,
+            "mb_mppt2_voltage": 358.8,
+            "mb_mppt2_current": 13.8,
+            "mb_mppt3_voltage": 311.1,
+            "mb_mppt3_current": 11.7,
+            "mb_phase_a_voltage": 244.9,
+            "mb_phase_a_current": 4.8,
+            "mb_phase_b_voltage": 245.8,
+            "mb_phase_b_current": 4.8,
+            "mb_phase_c_voltage": 238.0,
+            "mb_phase_c_current": 4.7,
+            "mb_total_dc_power": 10577,
+            "mb_battery_power": -6915,
+            "mb_total_active_power": 3443,
+            "mb_battery_soc": 98.0,
+            "mb_battery_soh": 95.0,
+            "mb_min_soc": 5.0,
+            "mb_max_soc": 100.0,
+            "mb_backup_reserve_soc": 6.0,
+        },
+        {},
+        {},
+        max_daily=200.0,
+        capacity=44.8,
+    )
+    assert out["mppt1_power"] == round(167.4 * 11.5)
+    assert out["mppt2_power"] == round(358.8 * 13.8)
+    assert out["mppt3_power"] == round(311.1 * 11.7)
+    assert out["mppt4_power"] is None
+    assert out["phase_a_power"] == round(244.9 * 4.8)
+    assert out["phase_b_power"] == round(245.8 * 4.8)
+    assert out["phase_c_power"] == round(238.0 * 4.7)
+    assert out["inverter_conversion_loss"] == 219
+    assert out["battery_details"]["battery_usable_energy"]["battery_soh"] == 95.0
+    assert out["battery_details"]["battery_usable_energy"]["soh_applied"] is True

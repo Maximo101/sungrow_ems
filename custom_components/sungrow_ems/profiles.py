@@ -142,6 +142,8 @@ THREE_PHASE_KEYS: Final[frozenset[str]] = frozenset(
         "mb_phase_c_voltage",
         "mb_phase_b_current",
         "mb_phase_c_current",
+        "phase_b_power",
+        "phase_c_power",
         "mb_backup_phase_b_current",
         "mb_backup_phase_c_current",
         "mb_backup_phase_b_power",
@@ -188,6 +190,9 @@ def profile_for(device_type_code: int | None) -> ModelProfile:
     skip: set[str] = set()
     if mppt < 4:
         skip.add("inv_mppt4")
+    if family is not ModelFamily.SH_T:
+        # [INV] Table 4 #26: HR 13018 (PV power limitation) is SH-T only.
+        skip.add("inv_hold_pv_limit")
     unsupported: set[str] = set()
     if family in (
         ModelFamily.SH_T,

@@ -15,11 +15,11 @@ Supersedes the v0.1.10 map. What changed in 0.2.0:
 
 | Install | Entities (control off) | Enabled by default |
 |---|---|---|
-| Inverter + iHM | **212** (+2 with PVOutput = 214) | 107 |
-| Inverter only | **152** (+2 with PVOutput = 154) | 71 |
+| Inverter + iHM | **223** (+2 with PVOutput = 225) | 112 |
+| Inverter only | **163** (+2 with PVOutput = 165) | 76 |
 
-212 = 178 register sensors (101 + 31 inverter, 34 + 12 iHM) + 2 *Last successful poll* + 27 derived sensors + 3 binary sensors + 2 *Connection*.
-152 = 132 inverter register sensors + 1 poll + 16 derived (the 11 iHM-only ones are skipped) + 2 binary (no EV charger fault) + 1 connection.
+223 = 181 register sensors (103 + 32 inverter, 34 + 12 iHM) + 2 *Last successful poll* + 35 derived sensors + 3 binary sensors + 2 *Connection*.
+163 = 135 inverter register sensors + 1 poll + 24 derived (the 11 iHM-only ones are skipped) + 2 binary (no EV charger fault) + 1 connection.
 
 With **Enable free-energy window tracker** on, add 3 read-only entities on the iHM device (inverter device without an iHM): *Free energy active* (`binary_sensor`), *Free energy used* (`sensor`, kWh daily total), and *Free energy remaining* (`sensor`, kWh). Turning it off removes them from the registry again.
 
@@ -57,6 +57,9 @@ Generated from `registers.BLOCKS`. Every register belongs to exactly one block (
 | `inv_fw_inverter` | inverter | FC04 input | 13250–13264 | 15 | 3600 s | 1 |
 | `inv_fw_comm` | inverter | FC04 input | 13265–13279 | 15 | 3600 s | 1 |
 | `inv_fw_battery` | inverter | FC04 input | 13280–13294 | 15 | 3600 s | 1 |
+| `inv_fw_sub_1` | inverter | FC04 input | 13295–13309 | 15 | 3600 s | 1 |
+| `inv_fw_sub_2` | inverter | FC04 input | 13310–13324 | 15 | 3600 s | 1 |
+| `inv_hold_pv_limit` | inverter | FC03 holding | 13018 | 1 | 300 s | 1 (SH-T only) |
 | `inv_hold_ems` | inverter | FC03 holding | 13050–13100 | 51 | 300 s | 14 |
 | `inv_hold_feed_in_wide` | inverter | FC03 holding | 31222 | 1 | 300 s | 1 |
 | `inv_hold_battery_limits` | inverter | FC03 holding | 33042–33048 | 7 | 300 s | 3 |
@@ -72,7 +75,7 @@ Generated from `registers.BLOCKS`. Every register belongs to exactly one block (
 
 ## Register sensors
 
-### Inverter — input registers, FC04 (101)
+### Inverter — input registers, FC04 (103)
 
 | Key | Entity ID | Name | Unit | Default | Register | Block (refresh) | Source |
 |---|---|---|---|---|---|---|---|
@@ -177,11 +180,14 @@ Generated from `registers.BLOCKS`. Every register belongs to exactly one block (
 | `mb_inverter_firmware` | `sensor.sungrow_ems_inverter_inverter_firmware` | Inverter firmware | — | off ·diag | IR 13250–13264 UTF8 | `inv_fw_inverter` (3600 s) | INV V1.1.17 |
 | `mb_comm_module_firmware` | `sensor.sungrow_ems_inverter_communication_module_firmware` | Communication module firmware | — | off ·diag | IR 13265–13279 UTF8 | `inv_fw_comm` (3600 s) | INV V1.1.17 |
 | `mb_battery_firmware` | `sensor.sungrow_ems_inverter_battery_firmware` | Battery firmware | — | off ·diag | IR 13280–13294 UTF8 | `inv_fw_battery` (3600 s) | INV V1.1.17 |
+| `mb_firmware_sub_1` | `sensor.sungrow_ems_inverter_firmware_sub_version_1` | Firmware sub-version 1 | — | off ·diag | IR 13295–13309 UTF8 | `inv_fw_sub_1` (3600 s) | INV V1.1.17 |
+| `mb_firmware_sub_2` | `sensor.sungrow_ems_inverter_firmware_sub_version_2` | Firmware sub-version 2 | — | off ·diag | IR 13310–13324 UTF8 | `inv_fw_sub_2` (3600 s) | INV V1.1.17 |
 
-### Inverter — holding registers, FC03 (settings readback) (31)
+### Inverter — holding registers, FC03 (settings readback) (32)
 
 | Key | Entity ID | Name | Unit | Default | Register | Block (refresh) | Source |
 |---|---|---|---|---|---|---|---|
+| `mb_pv_power_limitation` | `sensor.sungrow_ems_inverter_pv_power_limitation` | PV power limitation | — | off ·diag | HR 13018 U16 | `inv_hold_pv_limit` (300 s) | INV V1.1.17 (SH-T) |
 | `mb_ems_mode` | `sensor.sungrow_ems_inverter_ems_mode_inverter` | EMS mode (inverter) | — | on ·diag | HR 13050 U16 | `inv_hold_ems` (300 s) | INV V1.1.17 |
 | `mb_charge_discharge_command` | `sensor.sungrow_ems_inverter_charge_discharge_command_inverter` | Charge/discharge command (inverter) | — | off ·diag | HR 13051 U16 | `inv_hold_ems` (300 s) | INV V1.1.17 |
 | `mb_charge_discharge_power` | `sensor.sungrow_ems_inverter_charge_discharge_power_inverter` | Charge/discharge power (inverter) | W | off ·diag | HR 13052 U16 | `inv_hold_ems` (300 s) | INV V1.1.17 |
@@ -270,7 +276,7 @@ Generated from `registers.BLOCKS`. Every register belongs to exactly one block (
 | `ihm_active_power_limitation` | `sensor.sungrow_ems_ihomemanager_active_power_limitation` | Active power limitation | — | off ·diag | HR 8051 U16 | `ihm_settings` (60 s) | iHM V1.0.2 |
 | `ihm_active_power_limit_ratio` | `sensor.sungrow_ems_ihomemanager_active_power_limit_ratio` | Active power limit ratio | % | off ·diag | HR 8052 U16 ×0.1 | `ihm_settings` (60 s) | iHM V1.0.2 |
 
-## Derived sensors (27, `derived.py`)
+## Derived sensors (35, `derived.py`)
 
 Computed by `DerivedEngine` on every update of either coordinator and at local midnight. The 11 marked **iHM only** (`requires_ihm=True`) are not created without an iHM. A derived sensor is unavailable when any input is missing; inputs are never treated as 0. All are enabled by default. Option names refer to `const.py` (`CONF_*`).
 
@@ -296,13 +302,21 @@ Computed by `DerivedEngine` on every update of either coordinator and at local m
 | `daily_export_pct` | `sensor.sungrow_ems_inverter_daily_export_to_grid_percentage` | % | measurement | 13002, 13012, `daily_export` (iHM) else 13005 | PV split: share of PV to grid |
 | `battery_charged_from_pv_pct` | `sensor.sungrow_ems_inverter_battery_charged_from_pv_percentage` | % | measurement | as above | PV split: share of PV to battery |
 | `daily_consumption_from_pv_pct` | `sensor.sungrow_ems_inverter_daily_consumption_from_pv_percentage` | % | measurement | as above | PV split: share of PV to home. The three PV split percentages always add up to 100 |
-| `battery_usable_energy` | `sensor.sungrow_ems_inverter_battery_usable_energy` | kWh | measurement (energy_storage) | SoC 13023 (fallback iHM 8163); 13058, 13059, 13100; 13000; capacity | usable capacity = capacity × (13058 − 13059)/100 (full capacity if the limits are unknown); usable = usable capacity × max(SoC − reserve, 0)/100, reserve = 13100 on grid, 0 (Min SoC) when 13000 = 0x1000 (off grid). Capacity = `battery_capacity` option if > 0, else 8147, 13039, 5639 (first in 0 < x ≤ 200 kWh); no fixed fallback. On an SH20T 13039 is not published, so capacity comes from 8147. Attributes: `usable_capacity_kwh`, `stored_energy_kwh`, `reserved_energy_kwh`, `energy_to_full_kwh`, `discharge_floor`, `min_soc`, `max_soc`, `backup_reserve_soc`, `soc_limits_known` |
+| `battery_usable_energy` | `sensor.sungrow_ems_inverter_battery_usable_energy` | kWh | measurement (energy_storage) | SoC 13023 (fallback iHM 8163); SoH 13024; 13058, 13059, 13100; 13000; capacity | usable capacity = capacity × (13058 − 13059)/100 × (SoH/100 when 0 < SoH ≤ 100); usable = usable capacity × max(SoC − reserve, 0)/100, reserve = 13100 on grid, 0 (Min SoC) when 13000 = 0x1000 (off grid). Capacity = `battery_capacity` option if > 0, else 8147, 13039, 5639 (first in 0 < x ≤ 200 kWh); no fixed fallback. On an SH20T 13039 is not published, so capacity comes from 8147. Attributes: `usable_capacity_kwh`, `stored_energy_kwh`, `reserved_energy_kwh`, `energy_to_full_kwh`, `discharge_floor`, `min_soc`, `max_soc`, `backup_reserve_soc`, `soc_limits_known`, `battery_soh`, `soh_applied` |
 | `battery_status` | `sensor.sungrow_ems_inverter_battery_status` | — | enum: Charging / Discharging / Idle | 13001 bits 1/2 (fallback sign of 5214, ±50 W idle band) | Power-flow bits decide; icon follows the state |
 | `battery_time_to_full` | `sensor.sungrow_ems_inverter_time_until_fully_charged` | — (text "7h 27m") | — | `battery_usable_energy` inputs, 5214 averaged over 120 s | energy to Max SoC ÷ average charge power, in minutes; unknown below 50 W or when not charging. Average is time-weighted (`PowerAverager`). Attributes: `minutes`, `finishes_at`, `energy_to_full_kwh`, `average_power_w` (volatile attrs excluded from recorder) |
 | `battery_time_to_empty` | `sensor.sungrow_ems_inverter_time_until_fully_discharged` | — (text) | — | as above | usable energy ÷ average discharge power. Attributes: `minutes`, `finishes_at`, `usable_energy_kwh`, `average_power_w`, `discharge_floor` (volatile attrs excluded from recorder) |
 | `system_status` | `sensor.sungrow_ems_inverter_system_status` | — | — | 13001 | Bits 0–3 mapped to the YAML labels (`SYSTEM_STATUS_LABELS`), other combinations composed ("PV Generating / Load Active"); "Offline / Unavailable" when 13001 is missing (always available). Attributes: `code`, `core_code` and one flag per power-flow bit |
 | `forced_charge_window_1` | `sensor.sungrow_ems_inverter_forced_charge_window_1` | — (diagnostic) | — | HR 33210–33214 | Formatted forced-charge slot 1 (`HH:MM–HH:MM → NN %`, or `Not set` when all zero) |
 | `forced_charge_window_2` | `sensor.sungrow_ems_inverter_forced_charge_window_2` | — (diagnostic) | — | HR 33215–33219 | Formatted forced-charge slot 2 (`HH:MM–HH:MM → NN %`, or `Not set` when all zero) |
+| `mppt1_power` | `sensor.sungrow_ems_inverter_mppt1_power` | W | measurement | IR 5011, 5012 | `round(V × I)` |
+| `mppt2_power` | `sensor.sungrow_ems_inverter_mppt2_power` | W | measurement | IR 5013, 5014 | `round(V × I)` |
+| `mppt3_power` | `sensor.sungrow_ems_inverter_mppt3_power` | W | measurement | IR 5015, 5016 | `round(V × I)` |
+| `mppt4_power` | `sensor.sungrow_ems_inverter_mppt4_power` | W | measurement | IR 5115, 5116 | `round(V × I)` (disabled by default) |
+| `phase_a_power` | `sensor.sungrow_ems_inverter_phase_a_power` | W | measurement | IR 5019, 13031 | `round(V × I)` |
+| `phase_b_power` | `sensor.sungrow_ems_inverter_phase_b_power` | W | measurement | IR 5020, 13032 | `round(V × I)` (`THREE_PHASE_KEYS`, disabled on 1-phase) |
+| `phase_c_power` | `sensor.sungrow_ems_inverter_phase_c_power` | W | measurement | IR 5021, 13033 | `round(V × I)` (`THREE_PHASE_KEYS`, disabled on 1-phase) |
+| `inverter_conversion_loss` | `sensor.sungrow_ems_inverter_inverter_conversion_loss` | W (diagnostic) | measurement | IR 5017, 5214, 13034 | `max(round(PV DC + Battery − AC output), 0)` |
 
 ## Binary sensors (5, `binary_sensor.py`)
 

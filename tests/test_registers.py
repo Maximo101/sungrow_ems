@@ -7,6 +7,7 @@ import pytest
 from custom_components.sungrow_ems.registers import (
     ALL_REGISTERS,
     BLOCKS,
+    BLOCKS_BY_NAME,
     MAX_BLOCK_WORDS,
     REGISTERS_BY_KEY,
     DataType,
@@ -37,8 +38,8 @@ def _reg(dtype: DataType, **kw: object) -> Register:
 
 def test_map_is_consistent() -> None:
     validate_map()
-    assert len(ALL_REGISTERS) == 178
-    assert len(BLOCKS) == 21
+    assert len(ALL_REGISTERS) == 181
+    assert len(BLOCKS) == 24
     assert len(REGISTERS_BY_KEY) == len(ALL_REGISTERS)
 
 
@@ -249,9 +250,9 @@ def test_inverter_settings_read_rarely() -> None:
         (Table.INPUT, 4950, 4951),  # Reserved since V1.1.7
         (Table.INPUT, 5117, 5133),  # MPPT 5-10, SH50~125CX only
         (Table.INPUT, 13200, 13207),  # Channel 2 meter, not on SH3.0-10RS
-        (Table.INPUT, 13295, 13369),  # Remaining firmware info beyond 13250-13294
+        (Table.INPUT, 13325, 13369),  # Remaining reserved firmware slots beyond 13324
         (Table.HOLDING, 13001, 13001),  # DO configuration, not on SH3.0-10RS
-        (Table.HOLDING, 13017, 13018),  # Forced startup (command), PV limit (SHT)
+        (Table.HOLDING, 13017, 13017),  # Forced startup (command only)
         (Table.HOLDING, 33274, 33274),  # Load rated power (needs DO)
     ],
 )
@@ -267,3 +268,25 @@ def test_sh10rs_unsupported_registers_not_mapped(
         and r.end >= first
     ]
     assert clash == []
+
+
+def test_pv_power_limitation_and_firmware_sub_versions() -> None:
+    """[INV] V1.1.17 HR 13018 (SH-T) and IR 13295/13310 decode cleanly."""
+    pv_lim = REGISTERS_BY_KEY["mb_pv_power_limitation"]
+    assert pv_lim.label(0xAA) == "Limit PV"
+    assert pv_lim.label(0x55) == "Allow PV"
+    assert BLOCKS_BY_NAME["inv_hold_pv_limit"].refresh_interval == 300
+
+    for key, text in (
+        ("mb_firmware_sub_1", "PEARL-H_01011.01.47"),
+        ("mb_firmware_sub_2", "PEARL-H_03011.01.47"),
+    ):
+        reg = REGISTERS_BY_KEY[key]
+        raw_bytes = text.encode("utf-8").ljust(reg.count * 2, b"\x00")
+        words = [
+            int.from_bytes(raw_bytes[i : i + 2], "big")
+            for i in range(0, len(raw_bytes), 2)
+        ]
+        val, raw = decode_register(reg, words)
+        assert val == text
+        assert raw is None

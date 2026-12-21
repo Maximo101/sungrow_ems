@@ -594,3 +594,35 @@ def test_solar_calibrator_early_morning_dst_reset() -> None:
         learning_days=21,
     )
     assert cal.today_actual_pv_kwh == 18.7
+
+
+def test_compute_planner_metrics_applies_soh() -> None:
+    """Overnight planner scales usable capacity by Battery SoH when available."""
+    full = compute_planner_metrics(
+        predicted_load_kwh=10.0,
+        soc=80.0,
+        capacity_kwh=44.8,
+        min_soc=5.0,
+        max_soc=100.0,
+        backup_reserve_soc=6.0,
+        safety_buffer_soc=10.0,
+    )
+    aged = compute_planner_metrics(
+        predicted_load_kwh=10.0,
+        soc=80.0,
+        capacity_kwh=44.8,
+        min_soc=5.0,
+        max_soc=100.0,
+        backup_reserve_soc=6.0,
+        safety_buffer_soc=10.0,
+        soh=90.0,
+    )
+    assert full.usable_capacity_kwh == round(44.8 * 0.95, 2)
+    assert aged.usable_capacity_kwh == round(44.8 * 0.95 * 0.90, 2)
+    assert aged.battery_soh == 90.0
+    assert aged.required_overnight_soc is not None
+    assert full.required_overnight_soc is not None
+    assert aged.required_overnight_soc > full.required_overnight_soc
+    assert aged.exportable_battery_surplus_kwh is not None
+    assert full.exportable_battery_surplus_kwh is not None
+    assert aged.exportable_battery_surplus_kwh < full.exportable_battery_surplus_kwh

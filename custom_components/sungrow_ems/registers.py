@@ -344,6 +344,11 @@ ENABLE_AA_55: Final[Mapping[int, str]] = MappingProxyType(
     {0xAA: "Enabled", 0x55: "Disabled"}
 )
 
+#: [INV] V1.1.17 Table 4 #26 (HR 13018, SH-T only).
+PV_POWER_LIMITATION: Final[Mapping[int, str]] = MappingProxyType(
+    {0xAA: "Limit PV", 0x55: "Allow PV"}
+)
+
 CHARGE_COMMANDS: Final[Mapping[int, str]] = MappingProxyType(
     {0xAA: "Charge", 0xBB: "Discharge", 0xCC: "Stop"}
 )
@@ -993,10 +998,31 @@ INVERTER_INPUT_REGISTERS: Final[tuple[Register, ...]] = (
         length=15,
         note="Battery firmware string.",
     ),
+    _inv(
+        "mb_firmware_sub_1",
+        13295,
+        UTF8,
+        length=15,
+        note="[INV] V1.1.17 #145 (Reserved 1 / sub-function firmware string 1).",
+    ),
+    _inv(
+        "mb_firmware_sub_2",
+        13310,
+        UTF8,
+        length=15,
+        note="[INV] V1.1.17 #146 (Reserved 2 / sub-function firmware string 2).",
+    ),
 )
 
 # Holding registers (inverter and iHM) are read for diagnostics only.
 INVERTER_HOLDING_REGISTERS: Final[tuple[Register, ...]] = (
+    _inv_hold(
+        "mb_pv_power_limitation",
+        13018,
+        U16,
+        options=PV_POWER_LIMITATION,
+        note="[INV] V1.1.17 Table 4 #26: SH-T only (0xAA Limit PV, 0x55 Allow PV).",
+    ),
     _inv_hold("mb_ems_mode", 13050, U16, options=INVERTER_EMS_MODES),
     _inv_hold("mb_charge_discharge_command", 13051, U16, options=CHARGE_COMMANDS),
     _inv_hold(
@@ -1215,7 +1241,10 @@ _BLOCK_SPECS: Final[tuple[tuple[str, Device, Table, int, int, int | None], ...]]
     ("inv_fw_inverter", _I, _IN, 13250, 13264, _STATIC),
     ("inv_fw_comm", _I, _IN, 13265, 13279, _STATIC),
     ("inv_fw_battery", _I, _IN, 13280, 13294, _STATIC),
+    ("inv_fw_sub_1", _I, _IN, 13295, 13309, _STATIC),
+    ("inv_fw_sub_2", _I, _IN, 13310, 13324, _STATIC),
     # Inverter, FC03 (settings readback)
+    ("inv_hold_pv_limit", _I, _HO, 13018, 13018, _INV_SETTINGS),
     ("inv_hold_ems", _I, _HO, 13050, 13100, _INV_SETTINGS),
     ("inv_hold_feed_in_wide", _I, _HO, 31222, 31222, _INV_SETTINGS),
     ("inv_hold_battery_limits", _I, _HO, 33042, 33048, _INV_SETTINGS),

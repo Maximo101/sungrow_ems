@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from typing import Any
 
 from homeassistant.components.diagnostics import async_redact_data
@@ -47,6 +48,162 @@ TO_REDACT = {
 }
 
 
+def _opt_float(values: Mapping[str, Any], key: str) -> float | None:
+    raw = values.get(key)
+    if raw is None or isinstance(raw, bool):
+        return None
+    try:
+        return float(raw)
+    except (TypeError, ValueError):
+        return None
+
+
+def _compare_w(
+    expected_w: float,
+    actual_w: float,
+    *,
+    min_power_w: float,
+    tol_pct: float = 15.0,
+    tol_abs_w: float = 150.0,
+) -> dict[str, Any]:
+    """Compare two instantaneous power figures and classify ok / mismatch / idle."""
+    ref = max(abs(expected_w), abs(actual_w))
+    if ref < min_power_w:
+        return {
+            "status": "idle",
+            "expected_w": round(expected_w),
+            "actual_w": round(actual_w),
+        }
+    diff_w = abs(actual_w - expected_w)
+    diff_pct = (diff_w / ref) * 100.0
+    ok = diff_pct <= tol_pct or diff_w <= tol_abs_w
+    return {
+        "status": "ok" if ok else "mismatch",
+        "expected_w": round(expected_w),
+        "actual_w": round(actual_w),
+        "diff_w": round(diff_w),
+        "diff_pct": round(diff_pct, 1),
+    }
+
+
+def compute_plausibility_checks(
+    inv: Mapping[str, Any],
+    ihm: Mapping[str, Any] | None,
+) -> dict[str, Any]:
+    """Passive, read-only cross-checks over the latest live snapshot.
+
+    Helps spot CT clamp wiring errors, sign inversions, or model-specific
+    register quirks in downloaded diagnostics without sending any writes or
+    creating extra Home Assistant entities.
+    """
+    checks: dict[str, dict[str, Any]] = {}
+
+    # 1. Battery V * |I| vs |battery_power|
+    batt_v = _opt_float(inv, "mb_battery_voltage")
+    batt_i = _opt_float(inv, "mb_battery_current")
+    batt_w = _opt_float(inv, "mb_battery_power")
+    if None in (batt_v, batt_i, batt_w):
+        checks["battery_v_times_i"] = {"status": "missing"}
+    else:
+        assert batt_v is not None and batt_i is not None and batt_w is not None
+        checks["battery_v_times_i"] = _compare_w(
+            abs(batt_v * batt_i), abs(batt_w), min_power_w=300.0
+        )
+
+    # 2. Sum of MPPT V * I vs total PV DC power
+    dc_w = _opt_float(inv, "mb_total_dc_power")
+    mppt_sum = 0.0
+    mppt_count = 0
+    for idx in (1, 2, 3, 4):
+        v = _opt_float(inv, f"mb_mppt{idx}_voltage")
+        c = _opt_float(inv, f"mb_mppt{idx}_current")
+        if v is not None and c is not None:
+            mppt_sum += v * c
+            mppt_count += 1
+    if dc_w is None or mppt_count == 0:
+        checks["mppt_sum_vs_dc_power"] = {"status": "missing"}
+    else:
+        checks["mppt_sum_vs_dc_power"] = _compare_w(mppt_sum, dc_w, min_power_w=300.0)
+
+    # 3. Sum of phase V * |I| (apparent VA) vs |total_active_power|
+    ac_w = _opt_float(inv, "mb_total_active_power")
+    phase_va = 0.0
+    phase_count = 0
+    for phase in ("a", "b", "c"):
+        v = _opt_float(inv, f"mb_phase_{phase}_voltage")
+        c = _opt_float(inv, f"mb_phase_{phase}_current")
+        if v is not None and c is not None:
+            phase_va += abs(v * c)
+            phase_count += 1
+    if ac_w is None or phase_count == 0:
+        checks["phase_va_vs_active_power"] = {"status": "missing"}
+    else:
+        checks["phase_va_vs_active_power"] = _compare_w(
+            phase_va, abs(ac_w), min_power_w=1000.0, tol_pct=20.0
+        )
+
+    # iHM cross-checks (only when an iHomeManager is configured)
+    if ihm is not None:
+        # 4. Sum of iHM meter phase powers vs iHM grid active power
+        ihm_grid_kw = _opt_float(ihm, "ihm_grid_active_power")
+        pa = _opt_float(ihm, "ihm_meter_phase_a_power")
+        pb = _opt_float(ihm, "ihm_meter_phase_b_power")
+        pc = _opt_float(ihm, "ihm_meter_phase_c_power")
+        if ihm_grid_kw is None or pa is None:
+            checks["ihm_meter_phases_vs_grid"] = {"status": "missing"}
+        else:
+            phase_sum = pa + (pb or 0.0) + (pc or 0.0)
+            checks["ihm_meter_phases_vs_grid"] = _compare_w(
+                phase_sum, ihm_grid_kw * 1000.0, min_power_w=300.0
+            )
+
+        # 5. iHM inverter active power vs inverter active power
+        ihm_inv_kw = _opt_float(ihm, "ihm_inverter_active_power")
+        if ihm_inv_kw is None or ac_w is None:
+            checks["ihm_vs_inverter_active_power"] = {"status": "missing"}
+        else:
+            checks["ihm_vs_inverter_active_power"] = _compare_w(
+                ac_w, ihm_inv_kw * 1000.0, min_power_w=500.0
+            )
+
+        # 6. iHM Battery SoC vs inverter Battery SoC (within 2 %)
+        inv_soc = _opt_float(inv, "mb_battery_soc")
+        ihm_soc = _opt_float(ihm, "ihm_battery_soc")
+        if inv_soc is None or ihm_soc is None:
+            checks["ihm_vs_inverter_soc"] = {"status": "missing"}
+        else:
+            diff_soc = round(abs(inv_soc - ihm_soc), 1)
+            checks["ihm_vs_inverter_soc"] = {
+                "status": "ok" if diff_soc <= 2.0 else "mismatch",
+                "inverter_soc": inv_soc,
+                "ihm_soc": ihm_soc,
+                "diff_pct": diff_soc,
+            }
+
+        # 7. AC power balance: inverter active + grid active ≈ iHM load
+        ihm_load_kw = _opt_float(ihm, "ihm_total_load_power")
+        if None in (ac_w, ihm_grid_kw, ihm_load_kw):
+            checks["ac_power_balance"] = {"status": "missing"}
+        else:
+            assert ac_w is not None and ihm_grid_kw is not None
+            assert ihm_load_kw is not None
+            checks["ac_power_balance"] = _compare_w(
+                ac_w + ihm_grid_kw * 1000.0,
+                ihm_load_kw * 1000.0,
+                min_power_w=500.0,
+                tol_pct=15.0,
+                tol_abs_w=300.0,
+            )
+
+    summary = {
+        "ok": sum(1 for c in checks.values() if c["status"] == "ok"),
+        "mismatch": sum(1 for c in checks.values() if c["status"] == "mismatch"),
+        "idle": sum(1 for c in checks.values() if c["status"] == "idle"),
+        "missing": sum(1 for c in checks.values() if c["status"] == "missing"),
+    }
+    return {"summary": summary, "checks": checks}
+
+
 def _coordinator_payload(coordinator: SungrowEmsCoordinator) -> dict[str, Any]:
     data = coordinator.data
     return {
@@ -74,9 +231,18 @@ async def async_get_config_entry_diagnostics(
         str(coordinator.device): _coordinator_payload(coordinator)
         for coordinator in runtime.coordinators
     }
+    inv_values = (
+        dict(runtime.inverter.data.values) if runtime.inverter.data is not None else {}
+    )
+    ihm_values = (
+        dict(runtime.ihm.data.values)
+        if runtime.ihm is not None and runtime.ihm.data is not None
+        else None
+    )
     payload = {
         "entry": _entry_payload(entry),
         "coordinators": coordinators,
+        "plausibility": compute_plausibility_checks(inv_values, ihm_values),
         "derived": dict(runtime.derived.values) if runtime.derived else {},
         "free_energy": runtime.free_energy.diagnostics()
         if runtime.free_energy
@@ -105,6 +271,14 @@ async def async_get_device_diagnostics(
     if isinstance(model, str) and " @ " in model:
         model = f"{model.split(' @ ', 1)[0]} @ **REDACTED**"
 
+    inv_values = (
+        dict(runtime.inverter.data.values) if runtime.inverter.data is not None else {}
+    )
+    ihm_values = (
+        dict(runtime.ihm.data.values)
+        if runtime.ihm is not None and runtime.ihm.data is not None
+        else None
+    )
     payload: dict[str, Any] = {
         "device": {
             "role": str(target),
@@ -115,6 +289,7 @@ async def async_get_device_diagnostics(
         },
         "entry": _entry_payload(entry),
         "coordinator": _coordinator_payload(coordinator) if coordinator else None,
+        "plausibility": compute_plausibility_checks(inv_values, ihm_values),
     }
     if target is Device.IHM:
         payload["free_energy"] = (

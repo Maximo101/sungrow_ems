@@ -2,11 +2,17 @@
 
 ## Unreleased
 
+### Added
+- **Derived per-MPPT power, per-phase AC power and inverter conversion loss (`derived.py`, `profiles.py`):** Added zero-extra-Modbus derived power sensors `mppt1_power`–`mppt4_power` (`V × I`, `mppt4_power` disabled by default), `phase_a_power`–`phase_c_power` (`V × I`, with `phase_b_power` and `phase_c_power` in `THREE_PHASE_KEYS`), and diagnostic `inverter_conversion_loss` (`PV DC + Battery − AC output`, W).
+- **Passive plausibility self-checks in diagnostics (`diagnostics.py`):** Entry and per-device diagnostics now include a read-only `plausibility` section cross-checking battery `V × I` vs power, MPPT sum vs DC power, phase `VA` vs active power, and (with iHomeManager) meter phase sum vs grid power, iHM vs inverter active power, SoC agreement, and AC power balance — helping spot CT clamp wiring faults or model quirks without adding entities or writes.
+- **Verified V1.1.17 read-only inverter registers (`registers.py`, `sensor_types.py`, `profiles.py`):** Added diagnostic read-only sensors for SH-T *PV power limitation* (`mb_pv_power_limitation`, HR `13018`, skipped on non-`SH_T` profiles) and extended firmware sub-versions (`mb_firmware_sub_1` IR `13295–13309`, `mb_firmware_sub_2` IR `13310–13324`, hourly blocks, disabled by default).
+
 ### Fixed
 - **Home Assistant 2026.12+ `DeviceInfo` deprecation warnings (`coordinator.py`):** Device registry updates now read `DeviceInfo` dataclass attributes directly instead of calling `.get(...)` (with a dict fallback for older Home Assistant versions), eliminating the six startup deprecation warnings logged on Home Assistant 2026.12.3+.
 - **DST-resilient solar calibration reset (`planner.py`):** `SolarCalibrator` now resets `today_actual_pv_kwh` if the inverter's daily PV counter drops back near `0` in the early morning (before 04:00 local time), preventing a 1-hour Daylight Saving Time offset on the inverter from carrying yesterday's PV total into the new day.
 
 ### Changed
+- **SoH-adjusted battery usable energy (`derived.py`, `planner.py`):** `battery_energy()` now scales `usable_capacity` by Battery State of Health (`mb_battery_soh`, IR `13024`) when available (`0 < SoH ≤ 100`), updating *Battery usable energy*, *Time until fully charged/discharged*, and the Overnight Planner (*Required overnight SoC*, *Exportable battery surplus*, *Estimated sunrise SoC*) to reflect true degraded capacity (`battery_soh` and `soh_applied` exposed as attributes).
 - **Three-phase iHomeManager meter sensors (`profiles.py`):** Added `ihm_meter_voltage_b`, `ihm_meter_voltage_c`, and `ihm_meter_phase_a/b/c_power` to `THREE_PHASE_KEYS` so new three-phase installs (and single-phase to three-phase swaps) enable per-phase iHM grid sensors automatically, keyed off the inverter's three-phase profile.
 - **Persistent 24-hour EEPROM write budgets (`writer.py`, `controller.py`):** `SafeWriter` now exports/imports its 24-hour write timestamps via Home Assistant `Store` (`.storage/sungrow_ems.write_budget.<entry_id>`), preserving daily EEPROM wear protection across Home Assistant restarts without creating phantom cooldown blocks.
 - **Restore writes and cooldowns (`writer.py`):** Priority restore writes still count towards the 24-hour EEPROM write budget, but no longer trigger a cooldown block against an immediate follow-up manual change.

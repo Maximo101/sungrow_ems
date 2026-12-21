@@ -47,7 +47,7 @@ async def test_setup_creates_all_entities_and_two_devices(
     assert entry.state is ConfigEntryState.LOADED
 
     entities = er.async_entries_for_config_entry(er.async_get(hass), entry.entry_id)
-    assert len(entities) == 212
+    assert len(entities) == 223
     assert {e.domain for e in entities} == {"sensor", "binary_sensor"}
     assert all(e.unique_id.endswith("_ems") for e in entities)
 
@@ -657,3 +657,67 @@ async def test_device_registry_lookup_uses_two_arg_by_identifier_when_present(
     device = orig_get(identifiers={(DOMAIN, f"{SERIAL}_inverter")})
     assert device is not None
     assert device.sw_version == "PEARL-H_B000.V000.P069"
+
+
+async def test_diagnostics_plausibility_checks(
+    hass: HomeAssistant, entry: MockConfigEntry
+) -> None:
+    """Passive plausibility checks classify ok/mismatch/idle and appear in diagnostics."""
+    from custom_components.sungrow_ems.diagnostics import (
+        async_get_config_entry_diagnostics,
+        compute_plausibility_checks,
+    )
+
+    good = compute_plausibility_checks(
+        {
+            "mb_battery_voltage": 473.3,
+            "mb_battery_current": -14.7,
+            "mb_battery_power": -6915,
+            "mb_mppt1_voltage": 167.4,
+            "mb_mppt1_current": 11.5,
+            "mb_mppt2_voltage": 358.8,
+            "mb_mppt2_current": 13.8,
+            "mb_mppt3_voltage": 311.1,
+            "mb_mppt3_current": 11.7,
+            "mb_total_dc_power": 10577,
+            "mb_phase_a_voltage": 244.9,
+            "mb_phase_a_current": 4.8,
+            "mb_phase_b_voltage": 245.8,
+            "mb_phase_b_current": 4.8,
+            "mb_phase_c_voltage": 238.0,
+            "mb_phase_c_current": 4.7,
+            "mb_total_active_power": 3443,
+            "mb_battery_soc": 98.2,
+        },
+        {
+            "ihm_grid_active_power": -0.5,
+            "ihm_meter_phase_a_power": -170,
+            "ihm_meter_phase_b_power": -165,
+            "ihm_meter_phase_c_power": -165,
+            "ihm_inverter_active_power": 3.44,
+            "ihm_total_load_power": 2.94,
+            "ihm_battery_soc": 98.0,
+        },
+    )
+    assert good["summary"]["mismatch"] == 0
+    assert good["summary"]["ok"] == 7
+
+    bad = compute_plausibility_checks(
+        {"mb_battery_soc": 98.0, "mb_total_active_power": 3000},
+        {
+            "ihm_battery_soc": 80.0,
+            "ihm_inverter_active_power": 3.0,
+            "ihm_grid_active_power": 1.0,
+            "ihm_meter_phase_a_power": -500,
+            "ihm_meter_phase_b_power": 100,
+            "ihm_meter_phase_c_power": 100,
+            "ihm_total_load_power": 4.0,
+        },
+    )
+    assert bad["checks"]["ihm_vs_inverter_soc"]["status"] == "mismatch"
+    assert bad["checks"]["ihm_meter_phases_vs_grid"]["status"] == "mismatch"
+
+    await _setup(hass, entry)
+    diag = await async_get_config_entry_diagnostics(hass, entry)
+    assert "plausibility" in diag
+    assert set(diag["plausibility"]) == {"summary", "checks"}
