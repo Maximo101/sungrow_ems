@@ -429,9 +429,10 @@ class SolarCalibrator:
 
         # Allow up to ±5 min clock skew between the inverter and HA:
         # skip the first 5 min of a new local day (slow inverter may still
-        # report yesterday's daily PV before resetting), and keep the daily
+        # report yesterday's daily PV before resetting), keep the daily
         # high-water mark so a fast inverter resetting before 00:00 never
-        # overwrites today's PV total with 0.0.
+        # overwrites today's PV total with 0.0, and handle a late early-morning
+        # reset (e.g. 1 h DST offset where the inverter resets at 01:00 local).
         if (
             actual_pv_kwh is not None
             and actual_pv_kwh >= 0.0
@@ -440,7 +441,14 @@ class SolarCalibrator:
             )
         ):
             rounded = round(actual_pv_kwh, 3)
-            if self.today_actual_pv_kwh is None or rounded > self.today_actual_pv_kwh:
+            if (
+                self.today_actual_pv_kwh is not None
+                and local_now.hour < 4
+                and self.today_actual_pv_kwh - rounded > 1.0
+            ):
+                self.today_actual_pv_kwh = rounded
+                changed = True
+            elif self.today_actual_pv_kwh is None or rounded > self.today_actual_pv_kwh:
                 self.today_actual_pv_kwh = rounded
 
         return changed

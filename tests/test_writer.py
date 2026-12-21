@@ -245,3 +245,40 @@ async def test_inverter_ems_writes_refused_behind_ihm(setup) -> None:
     assert res.verified
     res_cmd = await no_ihm.async_write("inverter_charge_command", 0xBB)
     assert res_cmd.verified
+
+
+async def test_restore_does_not_trigger_cooldown_and_budget_exports(setup) -> None:
+    """CI3: priority restores skip cooldown recording while counting in 24 h budget."""
+    writer, inv, _ihm, clock, _sleeps, _healthy, _profile = setup
+    # Priority restore at t=1000 does not block an immediate normal write at t=1001.
+    await writer.async_write("backup_reserve_soc", 6, priority=True)
+    clock.t += 1
+    res = await writer.async_write("backup_reserve_soc", 10)
+    assert res.verified
+    assert writer.diagnostics()["targets"]["backup_reserve_soc"]["writes_24h"] == 2
+
+    # Export / import round-trip preserves recent writes and drops expired/future ones.
+    wall = 1_800_000_000.0
+    exported = writer.export_history(wall_now=wall)
+    assert len(exported["backup_reserve_soc"]) == 2
+
+    fresh = SafeWriter(
+        {WriteDevice.INVERTER: Endpoint(inv, 1)},
+        profile=lambda: profile_for(0xD1B),
+        sleep=lambda _s: __import__("asyncio").sleep(0),
+        clock=clock,
+    )
+    fresh.import_history(
+        {
+            "backup_reserve_soc": [
+                wall - 90000.0,  # expired (> 24 h)
+                wall + 60.0,  # future (ignored)
+                *exported["backup_reserve_soc"],
+            ],
+            "not_a_target": [wall - 10.0],
+        },
+        wall_now=wall,
+    )
+    diag = fresh.diagnostics()["targets"]["backup_reserve_soc"]
+    assert diag["writes_24h"] == 2
+    assert diag["last_write_s_ago"] is None  # no phantom cooldown after restart

@@ -364,7 +364,8 @@ class SafeWriter:
                     self._log(key, clean, "refused:daily_budget", str(err), priority)
                     raise err
 
-            state.last_write = now
+            if not priority:
+                state.last_write = now
             state.history.append(now)
             write_error: SungrowModbusError | None = None
             try:
@@ -400,6 +401,54 @@ class SafeWriter:
             except Exception:  # never let a listener undo a verified write
                 _LOGGER.exception("on_written listener failed for %s", key)
         return WriteResult(key, clean, tuple(words), previous, True, True)
+
+    def export_history(
+        self, *, wall_now: float | None = None
+    ) -> dict[str, list[float]]:
+        """Export 24 h write timestamps as wall-clock epoch seconds for persistence."""
+        mono_now = self._clock()
+        wall = time.time() if wall_now is None else float(wall_now)
+        out: dict[str, list[float]] = {}
+        for key, st in self._state.items():
+            self._prune(st, mono_now)
+            if st.history:
+                out[key] = [round(wall - (mono_now - t), 3) for t in st.history]
+        return out
+
+    def import_history(
+        self,
+        data: Mapping[str, Any] | None,
+        *,
+        wall_now: float | None = None,
+    ) -> None:
+        """Restore persisted 24 h write timestamps from wall-clock epoch seconds.
+
+        Only timestamps within the last 24 h (and not in the future) are loaded.
+        Cooldown ``last_write`` is left unset so a restart never causes a
+        phantom cooldown block.
+        """
+        if not isinstance(data, Mapping):
+            return
+        mono_now = self._clock()
+        wall = time.time() if wall_now is None else float(wall_now)
+        for key, raw_times in data.items():
+            if key not in WRITE_TARGETS or not isinstance(raw_times, list):
+                continue
+            converted: list[float] = []
+            for item in raw_times:
+                if isinstance(item, bool):
+                    continue
+                try:
+                    ts = float(item)
+                except (TypeError, ValueError):
+                    continue
+                age = wall - ts
+                if 0.0 <= age < DAY:
+                    converted.append(mono_now - age)
+            if converted:
+                converted.sort()
+                state = self._state.setdefault(key, _TargetState())
+                state.history = deque(converted)
 
     def diagnostics(self) -> dict[str, Any]:
         now = self._clock()

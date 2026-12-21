@@ -1,5 +1,17 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+- **Home Assistant 2026.12+ `DeviceInfo` deprecation warnings (`coordinator.py`):** Device registry updates now read `DeviceInfo` dataclass attributes directly instead of calling `.get(...)` (with a dict fallback for older Home Assistant versions), eliminating the six startup deprecation warnings logged on Home Assistant 2026.12.3+.
+- **DST-resilient solar calibration reset (`planner.py`):** `SolarCalibrator` now resets `today_actual_pv_kwh` if the inverter's daily PV counter drops back near `0` in the early morning (before 04:00 local time), preventing a 1-hour Daylight Saving Time offset on the inverter from carrying yesterday's PV total into the new day.
+
+### Changed
+- **Three-phase iHomeManager meter sensors (`profiles.py`):** Added `ihm_meter_voltage_b`, `ihm_meter_voltage_c`, and `ihm_meter_phase_a/b/c_power` to `THREE_PHASE_KEYS` so new three-phase installs (and single-phase to three-phase swaps) enable per-phase iHM grid sensors automatically, keyed off the inverter's three-phase profile.
+- **Persistent 24-hour EEPROM write budgets (`writer.py`, `controller.py`):** `SafeWriter` now exports/imports its 24-hour write timestamps via Home Assistant `Store` (`.storage/sungrow_ems.write_budget.<entry_id>`), preserving daily EEPROM wear protection across Home Assistant restarts without creating phantom cooldown blocks.
+- **Restore writes and cooldowns (`writer.py`):** Priority restore writes still count towards the 24-hour EEPROM write budget, but no longer trigger a cooldown block against an immediate follow-up manual change.
+- **Consistent control entity categories (`number.py`):** `Ac22CurrentNumber` (*EV charge current*) now uses `EntityCategory.CONFIG`, matching the other opt-in control entities.
+
 ## 0.2.6
 
 ### Added

@@ -91,6 +91,7 @@ class Ac22CurrentNumber(SungrowEmsEntity, NumberEntity):
     _attr_mode = NumberMode.BOX
     _attr_native_step = 0.1
     _attr_native_unit_of_measurement = UnitOfElectricCurrent.AMPERE
+    _attr_entity_category = EntityCategory.CONFIG
     _attr_should_poll = True
     _unrecorded_attributes = frozenset({"approx_power_w"})
 

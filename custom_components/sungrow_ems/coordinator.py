@@ -505,13 +505,20 @@ class SungrowEmsCoordinator(DataUpdateCoordinator[SungrowEmsData]):
         info = self.device_info
         registry.async_update_device(
             device.id,
-            name=info.get("name"),
-            model=info.get("model"),
-            model_id=info.get("model_id"),
-            serial_number=info.get("serial_number"),
-            sw_version=info.get("sw_version"),
-            hw_version=info.get("hw_version"),
+            name=_device_info_field(info, "name"),
+            model=_device_info_field(info, "model"),
+            model_id=_device_info_field(info, "model_id"),
+            serial_number=_device_info_field(info, "serial_number"),
+            sw_version=_device_info_field(info, "sw_version"),
+            hw_version=_device_info_field(info, "hw_version"),
         )
+
+
+def _device_info_field(info: DeviceInfo, name: str) -> Any:
+    """Read a DeviceInfo field without triggering HA 2026.12 dict-get deprecation."""
+    if hasattr(info, name):
+        return getattr(info, name)
+    return info.get(name)
 
 
 @dataclass(slots=True)

@@ -133,8 +133,9 @@ def family_for(device_type_code: int | None) -> ModelFamily:
     return ModelFamily.UNKNOWN
 
 
-#: Keys behind the phase B/C entities that only carry data on three-phase
-#: models. On a single-phase model they read 0 and are disabled by default.
+#: Keys behind the phase B/C (and iHM per-phase meter) entities that only carry
+#: meaningful three-phase data on three-phase models. On a single-phase model
+#: they read 0 (or duplicate total power) and are disabled by default.
 THREE_PHASE_KEYS: Final[frozenset[str]] = frozenset(
     {
         "mb_phase_b_voltage",
@@ -147,6 +148,11 @@ THREE_PHASE_KEYS: Final[frozenset[str]] = frozenset(
         "mb_backup_phase_c_power",
         "mb_backup_phase_b_voltage",
         "mb_backup_phase_c_voltage",
+        "ihm_meter_voltage_b",
+        "ihm_meter_voltage_c",
+        "ihm_meter_phase_a_power",
+        "ihm_meter_phase_b_power",
+        "ihm_meter_phase_c_power",
     }
 )
 

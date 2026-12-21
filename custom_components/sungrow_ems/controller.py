@@ -20,6 +20,7 @@ from typing import Any
 
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
+from homeassistant.helpers.storage import Store
 
 from .const import DOMAIN
 from .coordinator import (
@@ -39,6 +40,8 @@ from .registers import Table
 from .writer import Endpoint, SafeWriter, WriteError, WriteRefused, WriteResult
 
 _LOGGER = logging.getLogger(__name__)
+_BUDGET_STORE_VERSION = 1
+_BUDGET_SAVE_DELAY_SECONDS = 15.0
 
 
 class SungrowController:
@@ -77,6 +80,9 @@ class SungrowController:
             allow_unverified=allow_unverified,
         )
         self.writer.on_written = self._on_written
+        self._budget_store: Store[dict[str, Any]] = Store(
+            hass, _BUDGET_STORE_VERSION, f"{DOMAIN}.write_budget.{entry.entry_id}"
+        )
         self.force_charge = ForceChargeManager(
             hass, entry, self, default_timeout_minutes=force_charge_timeout
         )
@@ -85,12 +91,22 @@ class SungrowController:
     # -- lifecycle -----------------------------------------------------------
 
     async def async_setup(self) -> None:
-        """Load the force-charge store; restores settings after a crash."""
+        """Load persisted write budgets and force-charge store (crash recovery)."""
+        try:
+            stored = await self._budget_store.async_load()
+            if isinstance(stored, dict):
+                self.writer.import_history(stored.get("targets"))
+        except Exception as err:  # never let a corrupt budget store block startup
+            _LOGGER.warning("Could not load persisted write budgets: %s", err)
         await self.force_charge.async_load()
 
     async def async_shutdown(self) -> None:
-        """Stop an active forced charge and restore its settings (HA stop, unload)."""
+        """Stop an active forced charge, restore settings, and flush write budgets."""
         await self.force_charge.async_shutdown()
+        try:
+            await self._budget_store.async_save(self._export_budget())
+        except Exception as err:
+            _LOGGER.debug("Could not flush write budgets on shutdown: %s", err)
 
     # -- helpers for entities and services ------------------------------------
 
@@ -249,7 +265,13 @@ class SungrowController:
             and coordinator.consecutive_failures == 0
         )
 
+    def _export_budget(self) -> dict[str, Any]:
+        return {"targets": self.writer.export_history()}
+
     def _on_written(self, target: WriteTarget, _value: float | int, raw: int) -> None:
+        self._budget_store.async_delay_save(
+            self._export_budget, _BUDGET_SAVE_DELAY_SECONDS
+        )
         if target.read_key is None:
             return
         coordinator = self.coordinator_for(target.device)

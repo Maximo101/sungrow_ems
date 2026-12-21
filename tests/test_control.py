@@ -397,6 +397,9 @@ async def test_ac22_current_needs_unverified(
     state = hass.states.get(AC22)
     assert state is not None and float(state.state) == 16.0
     assert state.attributes["max"] == 32.0
+    reg_entry = er.async_get(hass).async_get(AC22)
+    assert reg_entry is not None
+    assert reg_entry.entity_category == "config"
     with pytest.raises(ServiceValidationError, match="unverified"):
         await hass.services.async_call(
             "number", "set_value", {"entity_id": AC22, "value": 20}, blocking=True
@@ -420,6 +423,7 @@ async def test_three_phase_profile(
     entry.add_to_hass(hass)
     registry = er.async_get(hass)
     unique = make_unique_id(entry, "mb_phase_b_voltage")
+    ihm_unique = make_unique_id(entry, "ihm_meter_phase_b_power")
     registry.async_get_or_create(
         "sensor",
         DOMAIN,
@@ -428,12 +432,22 @@ async def test_three_phase_profile(
         suggested_object_id="sungrow_ems_inverter_phase_b_voltage",
         disabled_by=er.RegistryEntryDisabler.INTEGRATION,
     )
+    registry.async_get_or_create(
+        "sensor",
+        DOMAIN,
+        ihm_unique,
+        config_entry=entry,
+        suggested_object_id="sungrow_ems_ihomemanager_meter_phase_b_power",
+        disabled_by=er.RegistryEntryDisabler.INTEGRATION,
+    )
     inverter.set("mb_device_type_code", 0xE26)
     inverter.rejected.update({5115, 5116})
     assert await hass.config_entries.async_setup(entry.entry_id)
     await hass.async_block_till_done()
     entity_id = registry.async_get_entity_id("sensor", DOMAIN, unique)
     assert registry.async_get(entity_id).disabled_by is None
+    ihm_entity_id = registry.async_get_entity_id("sensor", DOMAIN, ihm_unique)
+    assert registry.async_get(ihm_entity_id).disabled_by is None
     assert entry.data["three_phase_entities_enabled"] is True
     inverter.calls.clear()
     await entry.runtime_data.inverter.async_refresh()
@@ -668,3 +682,42 @@ async def test_force_discharge_restored_after_crash(
     assert state.state == "aborted"
     assert state.attributes["reason"] == "restart"
     assert state.attributes["direction"] == "discharge"
+
+
+async def test_write_budget_persists_across_reload(
+    hass: HomeAssistant, inverter: FakeDevice
+) -> None:
+    """SafeWriter 24 h write counts survive a config entry reload via Store."""
+    entry = _entry()
+    await _setup(hass, entry)
+    await hass.services.async_call(
+        DOMAIN, "set_backup_reserve", {"percent": 15}, blocking=True
+    )
+    diag_before = entry.runtime_data.controller.writer.diagnostics()
+    assert diag_before["targets"]["backup_reserve_soc"]["writes_24h"] == 1
+
+    assert await hass.config_entries.async_reload(entry.entry_id)
+    await hass.async_block_till_done()
+    diag_after = entry.runtime_data.controller.writer.diagnostics()
+    assert diag_after["targets"]["backup_reserve_soc"]["writes_24h"] == 1
+
+
+def test_device_info_field_supports_dataclass_and_dict() -> None:
+    """_device_info_field reads attributes on HA 2026.12+ dataclasses and dicts."""
+    from dataclasses import dataclass
+
+    from custom_components.sungrow_ems.coordinator import _device_info_field
+
+    @dataclass
+    class _DataclassInfo:
+        name: str | None = "SH20T"
+        model: str | None = "SH20T @ inverter.test"
+
+        def get(self, _key: str) -> None:
+            raise AssertionError("dict .get() must not be called on dataclass")
+
+    dc = _DataclassInfo()
+    assert _device_info_field(dc, "name") == "SH20T"
+    assert _device_info_field(dc, "model") == "SH20T @ inverter.test"
+    assert _device_info_field({"name": "iHM"}, "name") == "iHM"
+    assert _device_info_field({"name": "iHM"}, "hw_version") is None

@@ -555,3 +555,42 @@ def test_solar_calibrator_midnight_clock_skew_failsafe() -> None:
         learning_days=21,
     )
     assert cal.today_actual_pv_kwh == 0.0
+
+
+def test_solar_calibrator_early_morning_dst_reset() -> None:
+    """Late inverter reset at 01:00 (e.g. 1 h DST offset) clears carried-over PV."""
+    tz = dt_util.get_default_time_zone()
+    cal = SolarCalibrator(
+        ratio=1.0,
+        samples=1,
+        today_date="2026-12-20",
+        today_forecast_kwh=60.0,
+        today_actual_pv_kwh=95.6,
+    )
+    # Day rolls over at 00:05, inverter still reports yesterday's 95.6 kWh (DST lag).
+    cal.observe(
+        datetime(2026, 12, 21, 0, 5, 0, tzinfo=tz),
+        forecast_today_kwh=56.9,
+        actual_pv_kwh=95.6,
+        learning_days=21,
+    )
+    assert cal.today_actual_pv_kwh == 95.6
+
+    # At 01:00:08 the inverter resets its daily PV counter to 0.0.
+    changed = cal.observe(
+        datetime(2026, 12, 21, 1, 0, 8, tzinfo=tz),
+        forecast_today_kwh=56.9,
+        actual_pv_kwh=0.0,
+        learning_days=21,
+    )
+    assert changed is True
+    assert cal.today_actual_pv_kwh == 0.0
+
+    # Later in the morning today's real PV accumulates normally.
+    cal.observe(
+        datetime(2026, 12, 21, 10, 0, 0, tzinfo=tz),
+        forecast_today_kwh=56.9,
+        actual_pv_kwh=18.7,
+        learning_days=21,
+    )
+    assert cal.today_actual_pv_kwh == 18.7
