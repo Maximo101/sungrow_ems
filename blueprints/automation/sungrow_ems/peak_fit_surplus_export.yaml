@@ -4,9 +4,12 @@ blueprint:
     Uses the Overnight Planner's exportable battery surplus at the start of a
     peak feed-in tariff window to start a guarded forced discharge down to your
     Required overnight SoC plus an optional conservative buffer (for example
-    10–20 % while testing or on hot evenings with air conditioning). Cancels
-    any running discharge at the cut-off time and sends a daily export credit
-    and net cost summary. Requires Enable control and Overnight load planner.
+    10–20 % while testing or on hot evenings with air conditioning). Supports
+    an optional toggle helper to skip export on hot nights (and cancel an
+    in-progress discharge immediately if switched off), with optional automatic
+    reset at cut-off. Cancels any running discharge at the cut-off time and
+    sends a daily export credit and net cost summary. Requires Enable control
+    and Overnight load planner.
   domain: automation
   author: Maximo101
   source_url: https://github.com/Maximo101/sungrow_ems/blob/main/blueprints/automation/sungrow_ems/peak_fit_surplus_export.yaml
@@ -73,6 +76,27 @@ blueprint:
           max: 5
           step: 0.01
           mode: box
+    enable_toggle:
+      name: Enable toggle helper (optional)
+      description: >-
+        Optional Toggle helper (input_boolean) or switch to skip Peak FiT export
+        on hot nights (for example to keep battery reserve for air conditioning).
+        Leave blank to always run. Turning it off while discharging cancels the
+        export immediately.
+      default: ""
+      selector:
+        entity:
+          filter:
+            - domain: input_boolean
+            - domain: switch
+    auto_reset_toggle:
+      name: Auto-reset toggle at cut-off
+      description: >-
+        When an Enable toggle helper is set, automatically turn it back on at
+        the cut-off time so a one-night override does not stay off the next day.
+      default: true
+      selector:
+        boolean:
     surplus_sensor:
       name: Exportable battery surplus sensor
       description: For Sungrow EMS, pick "Exportable battery surplus" on the iHM device.
@@ -153,11 +177,16 @@ blueprint:
 mode: single
 max_exceeded: silent
 
+trigger_variables:
+  enable_toggle_entity: !input enable_toggle
+
 variables:
   timeout_minutes: !input timeout_minutes
   min_surplus_kwh: !input min_surplus_kwh
   extra_buffer_pct: !input extra_buffer_pct
   peak_fit_rate: !input peak_fit_rate
+  enable_toggle_entity: !input enable_toggle
+  auto_reset_toggle: !input auto_reset_toggle
   surplus_entity: !input surplus_sensor
   required_soc_entity: !input required_soc_sensor
   battery_soc_entity: !input battery_soc_sensor
@@ -171,12 +200,31 @@ triggers:
   - trigger: time
     at: !input start_time
     id: start
+  - trigger: template
+    id: toggle_off
+    value_template: >-
+      {{ (enable_toggle_entity | default('') | string | trim != '')
+         and is_state(enable_toggle_entity, 'off') }}
   - trigger: time
     at: !input cutoff_time
     id: cutoff
 
 actions:
   - choose:
+      - conditions:
+          - condition: trigger
+            id: start
+          - condition: template
+            value_template: >-
+              {{ (enable_toggle_entity | default('') | string | trim != '')
+                 and is_state(enable_toggle_entity, 'off') }}
+        sequence:
+          - action: !input notify_action
+            data:
+              title: "Peak FiT export skipped"
+              message: >-
+                Enable toggle is off — keeping battery reserve for tonight.
+
       - conditions:
           - condition: trigger
             id: start
@@ -216,6 +264,21 @@ actions:
 
       - conditions:
           - condition: trigger
+            id: toggle_off
+          - condition: template
+            value_template: "{{ is_state(force_charge_state_entity, 'discharging') }}"
+        sequence:
+          - action: sungrow_ems.force_discharge_cancel
+          - action: !input notify_action
+            data:
+              title: "Peak FiT forced discharge cancelled"
+              message: >-
+                Enable toggle was turned off. Stopped forced discharge at
+                {{ states(battery_soc_entity) | float(0) | round(0) | int }} %
+                SoC and restored normal mode.
+
+      - conditions:
+          - condition: trigger
             id: cutoff
         sequence:
           - if:
@@ -223,6 +286,16 @@ actions:
                 value_template: "{{ is_state(force_charge_state_entity, 'discharging') }}"
             then:
               - action: sungrow_ems.force_discharge_cancel
+          - if:
+              - condition: template
+                value_template: >-
+                  {{ auto_reset_toggle
+                     and (enable_toggle_entity | default('') | string | trim != '')
+                     and is_state(enable_toggle_entity, 'off') }}
+            then:
+              - action: homeassistant.turn_on
+                target:
+                  entity_id: "{{ enable_toggle_entity }}"
           - variables:
               credit_today: "{{ '%.2f' | format(states(daily_credit_entity) | float(0)) }}"
               net_cost_today: "{{ '%.2f' | format(states(daily_net_cost_entity) | float(0)) }}"

@@ -107,3 +107,39 @@ def test_battery_soc_blueprint_supports_boundary_levels() -> None:
     template = data["triggers"][0]["value_template"]
     assert "value <= level" in template
     assert "value >= level" in template
+
+
+def test_peak_fit_blueprint_supports_optional_enable_toggle() -> None:
+    """Peak FiT blueprint validates with an optional enable toggle and auto-reset."""
+    path = (
+        Path(__file__).parent.parent
+        / "blueprints/automation/sungrow_ems/peak_fit_surplus_export.yaml"
+    )
+    data: Any = yaml_util.load_yaml_dict(str(path))
+    blueprint = models.Blueprint(
+        data,
+        path=path.name,
+        expected_domain="automation",
+        schema=AUTOMATION_BLUEPRINT_SCHEMA,
+    )
+    inputs: dict[str, Any] = {
+        name: "sensor.battery_soc"
+        for name in blueprint.inputs
+        if name.endswith("_sensor")
+    }
+    inputs["enable_toggle"] = "input_boolean.peak_fit_export_enabled"
+    inputs["auto_reset_toggle"] = True
+    rendered = models.BlueprintInputs(
+        blueprint, {"use_blueprint": {"path": path.name, "input": inputs}}
+    )
+    rendered.validate()
+    config = rendered.async_substitute()
+    config["alias"] = "peak_fit_with_toggle"
+    PLATFORM_SCHEMA(config)
+
+    trigger_ids = {t["id"] for t in config["triggers"]}
+    assert {"start", "toggle_off", "cutoff"} <= trigger_ids
+    assert (
+        config["trigger_variables"]["enable_toggle_entity"]
+        == "input_boolean.peak_fit_export_enabled"
+    )

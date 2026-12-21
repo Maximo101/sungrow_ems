@@ -721,3 +721,60 @@ async def test_diagnostics_plausibility_checks(
     diag = await async_get_config_entry_diagnostics(hass, entry)
     assert "plausibility" in diag
     assert set(diag["plausibility"]) == {"summary", "checks"}
+
+
+async def test_lifetime_counter_ignores_transient_zero_glitch(
+    hass: HomeAssistant, entry: MockConfigEntry, inverter: FakeDevice
+) -> None:
+    """Transient 0.0 on lifetime counters (e.g. WiNet-S2 reconnect) must be ignored."""
+    inverter.set("mb_total_pv_generation", 8961)  # 896.1 kWh total PV
+    inverter.set("mb_total_battery_discharge", 171056)  # 17105.6 kWh total discharge
+    await _setup(hass, entry)
+
+    coord = entry.runtime_data.inverter
+    assert coord.data.get("mb_total_pv_generation") == 896.1
+    assert coord.data.get("mb_total_battery_discharge") == 17105.6
+
+    # Simulate WiNet-S2 returning 0.0 across consecutive polls.
+    inverter.set("mb_total_pv_generation", 0)
+    inverter.set("mb_total_battery_discharge", 0)
+    for _ in range(4):
+        await coord.async_refresh()
+        await hass.async_block_till_done()
+        assert coord.data.get("mb_total_pv_generation") == 896.1
+        assert coord.data.get("mb_total_battery_discharge") == 17105.6
+
+    assert coord.diagnostics()["lifetime_drops_ignored"]["mb_total_pv_generation"] == 4
+    assert (
+        coord.diagnostics()["lifetime_drops_ignored"]["mb_total_battery_discharge"] == 4
+    )
+
+    # Recovery to real values resumes normally.
+    inverter.set("mb_total_pv_generation", 8962)
+    inverter.set("mb_total_battery_discharge", 171057)
+    await coord.async_refresh()
+    await hass.async_block_till_done()
+    assert coord.data.get("mb_total_pv_generation") == 896.2
+    assert coord.data.get("mb_total_battery_discharge") == 17105.7
+
+
+async def test_lifetime_counter_accepts_sustained_positive_reset(
+    hass: HomeAssistant, entry: MockConfigEntry, inverter: FakeDevice
+) -> None:
+    """A genuine positive reset on the same serial is accepted after 3 polls."""
+    inverter.set("mb_total_pv_generation", 8961)  # 896.1 kWh
+    await _setup(hass, entry)
+
+    coord = entry.runtime_data.inverter
+    assert coord.data.get("mb_total_pv_generation") == 896.1
+
+    inverter.set("mb_total_pv_generation", 120)  # 12.0 kWh
+    for _ in range(2):
+        await coord.async_refresh()
+        await hass.async_block_till_done()
+        assert coord.data.get("mb_total_pv_generation") == 896.1
+
+    # Third consecutive poll confirms the new baseline.
+    await coord.async_refresh()
+    await hass.async_block_till_done()
+    assert coord.data.get("mb_total_pv_generation") == 12.0

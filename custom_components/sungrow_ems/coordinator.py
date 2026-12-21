@@ -88,6 +88,31 @@ _IDENTITY_KEYS: dict[Device, tuple[str, ...]] = {
     ),
 }
 
+#: Lifetime monotonic energy counters (``SensorStateClass.TOTAL_INCREASING``).
+#: A transient drop to 0 (for example the first Modbus reply after a WiNet-S2
+#: reconnect while its cache is still empty) causes Home Assistant's recorder
+#: to treat the recovery as a meter reset and add the full lifetime total into
+#: Long-Term Statistics.
+LIFETIME_COUNTER_KEYS: frozenset[str] = frozenset(
+    {
+        "mb_total_output_energy",
+        "mb_total_pv_generation",
+        "mb_total_export_from_pv",
+        "mb_total_battery_charge_from_pv",
+        "mb_total_direct_consumption",
+        "mb_total_battery_discharge",
+        "mb_total_import_energy",
+        "mb_total_battery_charge",
+        "mb_total_export_energy",
+        "ihm_grid_import_energy",
+        "ihm_grid_export_energy",
+    }
+)
+
+#: Consecutive lower positive readings required before accepting a genuine
+#: lifetime counter reset on the same hardware (3 polls = ~30 s by default).
+_LIFETIME_DROP_CONFIRM_POLLS = 3
+
 
 def get_option(entry: ConfigEntry, key: str, default: Any) -> Any:
     """Option value, falling back to entry data, then to the default."""
@@ -169,6 +194,12 @@ class SungrowEmsCoordinator(DataUpdateCoordinator[SungrowEmsData]):
         self._invalid_streak: dict[str, int] = {}
         self._block_last_read: dict[str, float] = {}
         self._block_fail_streak: dict[str, int] = {}
+        #: Last positive reading seen per lifetime counter key (survives
+        #: temporary unavailability so a 0.0 on the first poll after a
+        #: reconnect is still ignored). Cleared when hardware identity changes.
+        self._last_positive_lifetime: dict[str, float] = {}
+        self._lifetime_drop_streak: dict[str, int] = {}
+        self._lifetime_drops_ignored: dict[str, int] = {}
 
         self._failures = 0
         self._last_success: datetime | None = None
@@ -299,6 +330,7 @@ class SungrowEmsCoordinator(DataUpdateCoordinator[SungrowEmsData]):
             "last_error": self._last_error,
             "block_fail_streak": dict(self._block_fail_streak),
             "invalid_streak": dict(self._invalid_streak),
+            "lifetime_drops_ignored": dict(self._lifetime_drops_ignored),
             "last_read": None
             if last is None
             else {
@@ -362,6 +394,11 @@ class SungrowEmsCoordinator(DataUpdateCoordinator[SungrowEmsData]):
                 decoded.invalid.discard("ihm_active_power_limit_ratio")
                 self._drop_key("ihm_active_power_limit_ratio")
 
+        if self._hardware_identity_changed(decoded.values):
+            self._last_positive_lifetime.clear()
+            self._lifetime_drop_streak.clear()
+        self._filter_lifetime_drops(decoded.values, decoded.raw)
+
         if any(self._values.get(k) != v for k, v in decoded.values.items()):
             # Shows how often the device itself refreshes what it serves
             # (a successful poll can return the same cached values).
@@ -414,6 +451,102 @@ class SungrowEmsCoordinator(DataUpdateCoordinator[SungrowEmsData]):
         )
         self._async_maybe_update_device_registry()
         return self._snapshot()
+
+    def _hardware_identity_changed(self, new_values: Mapping[str, Value]) -> bool:
+        """True if serial number or device type code changed from a known value."""
+        keys = (
+            ("mb_serial_number", "mb_device_type_code")
+            if self.device is Device.INVERTER
+            else ("ihm_device_type_code",)
+        )
+        for key in keys:
+            prev = self._values.get(key)
+            curr = new_values.get(key)
+            if prev is not None and curr is not None and curr != prev:
+                return True
+        return False
+
+    def _filter_lifetime_drops(
+        self, values: dict[str, Value], raw: dict[str, int]
+    ) -> None:
+        """Reject transient drops/zeros on lifetime total_increasing counters.
+
+        A drop to 0 while a positive lifetime value was previously known is
+        always held back on the same device (WiNet-S2 reconnect cache-empty
+        glitch). A drop to a smaller positive value is accepted after
+        ``_LIFETIME_DROP_CONFIRM_POLLS`` consecutive readings so a genuine
+        meter reset without an identity change still recovers.
+        """
+        for key in list(values):
+            if key not in LIFETIME_COUNTER_KEYS:
+                continue
+            val = values[key]
+            if isinstance(val, bool) or not isinstance(val, int | float):
+                continue
+            num = float(val)
+            prev = self._last_positive_lifetime.get(key)
+            if prev is None or num >= prev:
+                if num > 0:
+                    self._last_positive_lifetime[key] = num
+                self._lifetime_drop_streak.pop(key, None)
+                continue
+
+            if num <= 0:
+                count = self._lifetime_drops_ignored.get(key, 0) + 1
+                self._lifetime_drops_ignored[key] = count
+                if count == 1:
+                    _LOGGER.warning(
+                        "%s: ignoring transient zero on lifetime counter %s "
+                        "(keeping %.1f kWh)",
+                        self.name,
+                        key,
+                        prev,
+                    )
+                else:
+                    _LOGGER.debug(
+                        "%s: ignoring transient zero on lifetime counter %s "
+                        "(keeping %.1f kWh; ignored %d)",
+                        self.name,
+                        key,
+                        prev,
+                        count,
+                    )
+                values.pop(key, None)
+                raw.pop(key, None)
+                continue
+
+            streak = self._lifetime_drop_streak.get(key, 0) + 1
+            if streak < _LIFETIME_DROP_CONFIRM_POLLS:
+                self._lifetime_drop_streak[key] = streak
+                self._lifetime_drops_ignored[key] = (
+                    self._lifetime_drops_ignored.get(key, 0) + 1
+                )
+                if streak == 1:
+                    _LOGGER.warning(
+                        "%s: ignoring transient drop on lifetime counter %s "
+                        "(%.1f -> %.1f kWh; %d/%d)",
+                        self.name,
+                        key,
+                        prev,
+                        num,
+                        streak,
+                        _LIFETIME_DROP_CONFIRM_POLLS,
+                    )
+                values.pop(key, None)
+                raw.pop(key, None)
+                continue
+
+            _LOGGER.info(
+                "%s: accepting sustained reset on lifetime counter %s "
+                "(%.1f -> %.1f kWh after %d polls)",
+                self.name,
+                key,
+                prev,
+                num,
+                streak,
+            )
+            self._last_positive_lifetime[key] = num
+            self._lifetime_drop_streak.pop(key, None)
 
     def _apply_profile(self) -> None:
         """Forget what the current model profile excludes, once per profile.
