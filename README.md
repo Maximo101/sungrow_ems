@@ -91,7 +91,7 @@ Forced charge and forced discharge are intentionally exposed as **Home Assistant
 
 ## Key metrics
 
-A selection of the entities (some are disabled by default). With an iHomeManager there are 223 (163 without one), plus 2 with PVOutput, 3 with Free-energy window, 8 with Electricity pricing, 5 with Overnight load planner, and 2 to 5 with control on. The full list is in [docs/ENTITIES_MAP.md](docs/ENTITIES_MAP.md). Home Assistant shows each entity with its device name in front, e.g. *SH10RS Daily PV generation* or *iHM Battery SoC*. Entity IDs keep the `sungrow_ems_inverter_` / `sungrow_ems_ihomemanager_` prefixes whatever the devices are called.
+A selection of the entities (some are disabled by default). With an iHomeManager there are 223 (163 without one), plus 31 with the optional **AC22E-01** EV charger device, 2 with PVOutput, 3 with Free-energy window, 8 with Electricity pricing, 5 with Overnight load planner, and 2 to 5 with control on. The full list is in [docs/ENTITIES_MAP.md](docs/ENTITIES_MAP.md). Home Assistant shows each entity with its device name in front, e.g. *SH10RS Daily PV generation*, *iHM Battery SoC*, or *AC22E-01 Charging power*. Entity IDs keep the `sungrow_ems_inverter_` / `sungrow_ems_ihomemanager_` / `sungrow_ems_ev_charger_` prefixes whatever the devices are called.
 
 | Metric | Entity | Unit | Source |
 |---|---|---|---|
@@ -113,13 +113,14 @@ A selection of the entities (some are disabled by default). With an iHomeManager
 | Consumption today | `sensor.sungrow_ems_inverter_daily_consumption` | kWh | Calculated |
 | Self-sufficiency today | `…inverter_self_sufficient`, `…inverter_self_sufficient_percentage` | kWh, % | Calculated |
 | Where today's PV went (battery / home / grid) | `…inverter_battery_charged_from_pv_percentage`, `…inverter_daily_consumption_from_pv_percentage`, `…inverter_daily_export_to_grid_percentage` | % | Calculated |
-| EV charger power, status and cumulative energy | `…ihomemanager_ev_charger_power`, `…ihomemanager_ev_charger_status`, `…ihomemanager_total_ev_charge_energy` | W, text, kWh | iHM / Calculated |
+| EV charger power, status and cumulative energy (via iHM) | `…ihomemanager_ev_charger_power`, `…ihomemanager_ev_charger_status`, `…ihomemanager_total_ev_charge_energy` | W, text, kWh | iHM / Calculated |
+| AC22E-01 EV charger (optional direct device) | `sensor.sungrow_ems_ev_charger_charging_power`, `…ev_charger_session_energy`, `…ev_charger_total_charged_energy`, `binary_sensor.sungrow_ems_ev_charger_car_connected`, `…ev_charger_charging` | W, kWh, on/off | AC22E-01 |
 | System status (decoded power flow) | `sensor.sungrow_ems_inverter_system_status` | text | Calculated |
 | Inverter state and temperature | `…inverter_running_state`, `…inverter_temperature` | text, °C | Inverter |
 | Grid voltage and frequency | `…ihomemanager_grid_voltage_a`, `…ihomemanager_grid_frequency` | V, Hz | iHM |
 | Off-grid, inverter fault, EV charger fault | `binary_sensor.sungrow_ems_inverter_off_grid_backup_mode`, `…inverter_inverter_fault`, `…ihomemanager_ev_charger_fault` | on/off | Calculated |
-| Connection (on = being polled) | `binary_sensor.sungrow_ems_inverter_connection`, `…ihomemanager_connection` | on/off | Diagnostic |
-| Last successful poll, with counters (disabled by default) | `…inverter_last_successful_poll`, `…ihomemanager_last_successful_poll` | timestamp | Diagnostic |
+| Connection (on = being polled) | `binary_sensor.sungrow_ems_inverter_connection`, `…ihomemanager_connection`, `…ev_charger_connection` | on/off | Diagnostic |
+| Last successful poll, with counters (disabled by default) | `…inverter_last_successful_poll`, `…ihomemanager_last_successful_poll`, `…ev_charger_last_successful_poll` | timestamp | Diagnostic |
 
 <p align="center">
   <img src="https://raw.githubusercontent.com/Maximo101/sungrow_ems/main/docs/ihm1.png" alt="Sungrow EMS - IHM">
@@ -184,7 +185,7 @@ Sungrow EMS bundles ten self-contained Lovelace cards with no external dependenc
 
 ## Features
 
-- **100 % local Modbus TCP.** Talks directly to your Sungrow inverter (WiNet-S / LAN) and optional iHomeManager with fast 10 s polling, independent per-device coordinators, sentinel filtering and resilient reconnects.
+- **100 % local Modbus TCP / TLS.** Talks directly to your Sungrow inverter (WiNet-S / LAN), optional iHomeManager, and optional **AC22E-01** EV charger (direct Modbus/TLS) with fast 10 s polling, independent per-device coordinators, sentinel filtering and resilient reconnects.
 - **Ready-made energy & battery tracking (no YAML).** Spike-filtered grid meters for the Energy dashboard, daily consumption, self-sufficiency, PV split percentages, battery status, usable energy, and time-to-full / time-to-empty estimates.
 - **Built-in dashboard cards.** Ten zero-dependency Lovelace cards (Live Power Flow, Energy Distribution, Daily Overview, Solar Distribution, Self Sufficiency, Energy Analysis, Energy Bar Chart, Electricity Cost, Overnight Planner, and Free Energy Window) with visual editors and auto-detection.
 - **Optional battery & overnight load planner.** Learns hourly household consumption (excluding EV charging), optionally reads external solar forecast entities (e.g. Solcast PV Forecast) with local self-calibration, and calculates required overnight SoC, exportable battery surplus, and estimated sunrise SoC.
@@ -203,11 +204,13 @@ See **[docs/TESTED_HARDWARE.md](docs/TESTED_HARDWARE.md)** for tested inverters,
 | Device | Port | Unit (slave) ID | Notes |
 |---|---|---|---|
 | Sungrow hybrid inverter (WiNet-S / WiNet-S2 or LAN) | **502** | **1** | Modbus TCP must be enabled on the dongle |
-| iHomeManager | **503** (or 502 / 504) | **247** | Fixed by the iHM protocol; one TCP connection per port |
+| iHomeManager *(optional)* | **503** (or 502 / 504) | **247** | Fixed by the iHM protocol; one TCP connection per port |
+| AC22E-01 EV charger *(optional)* | **516** (TLS 1.2) | **248** | Direct Modbus TCP over TLS 1.2; independent of the iHM |
 
 - **Inverter:** Modbus TCP must be enabled on the WiNet-S / WiNet-S2 (or LAN) interface.
 - **iHomeManager (optional):** Modbus TCP must be enabled on the iHM during local commissioning (by your installer or via local access). The iHM listens on ports **502, 503 and 504** and allows **only one TCP connection per port**. If another tool (SunGather, another integration) already uses 503, pick 502 or 504.
-- A fixed IP (DHCP reservation) for both devices is strongly recommended.
+- **AC22E-01 EV charger (optional):** Polled directly over Modbus TCP / TLS 1.2 on port **516** (unit **248**) as its own **AC22E-01** device, giving native lifetime & session energy, car-connected status, pilot voltage and limits. Works with or without an iHomeManager.
+- A fixed IP (DHCP reservation) for each configured device is strongly recommended.
 - Home Assistant **2026.10 or newer**.
 
 ## Installation
@@ -251,9 +254,14 @@ Sungrow EMS is added as a custom repository.
 | iHomeManager host | — | IP address or hostname of the iHM. Required when the iHM is enabled |
 | iHomeManager port | 503 | Each port takes one connection: use 502 or 504 if 503 is taken |
 | iHomeManager unit ID | 247 | Fixed by the iHM protocol; leave as is |
+| Use EV charger (AC22E-01) | off | Turn on to poll a Sungrow AC22E-01 EV charger directly as its own device |
+| EV charger host | — | IP address or hostname of the AC22E-01. Required when enabled |
+| EV charger port | 516 | Modbus/TLS port of the AC22E-01 |
+| EV charger unit ID | 248 | Default Modbus unit ID of the AC22E-01 |
+| Use TLS for EV charger | on | AC22E-01 uses Modbus TCP over TLS 1.2 on port 516 |
 | Enable PVOutput | off | See [PVOutput.org upload](docs/PVOUTPUT.md) |
 
-**Give both devices a fixed IP address (a DHCP reservation in your router).**
+**Give each configured device a fixed IP address (a DHCP reservation in your router).**
 
 The integration reads the inverter serial number during setup and uses it as the entry's unique ID, so the same inverter can't be added twice. Hosts and ports can be changed later with **Reconfigure**. If you replace the inverter, Reconfigure asks you to confirm the new serial number and keeps all entities and their history.
 
@@ -296,7 +304,7 @@ See **[docs/PVOUTPUT.md](docs/PVOUTPUT.md)** for full setup steps, auto-source m
 
 ## Entities
 
-Two devices are created: the inverter, named after its model as read over Modbus (for example **SH10RS**, or **Inverter** if the model code is unknown), and **iHM** for the iHomeManager. Renaming them in Home Assistant is fine; entity IDs do not change.
+Up to three devices are created: the inverter, named after its model as read over Modbus (for example **SH10RS** or **SH20T**, or **Inverter** if the model code is unknown), **iHM** for the optional iHomeManager, and **AC22E-01** for the optional EV charger. Renaming them in Home Assistant is fine; entity IDs do not change.
 Some rarely useful or unreliable sensors are disabled by default; enable them from the device page if you need them. Holding-register readbacks (settings) are diagnostic entities.
 See [Key metrics](#key-metrics) for the main entities, and [docs/ENTITIES_MAP.md](docs/ENTITIES_MAP.md) for every entity, the register behind it and whether it is enabled by default.
 

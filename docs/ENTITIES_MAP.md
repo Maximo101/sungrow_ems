@@ -1,6 +1,6 @@
-# Sungrow EMS — entity and register map (v0.2.6)
+# Sungrow EMS — entity and register map (v0.2.7)
 
-Every entity the integration creates, with the register (or formula) behind it. Updated for **v0.2.6** (added *Total EV charge energy* Riemann counter, guarded forced discharge `0xBB` sharing *Force charge state*, `fit_*` attributes on *Current feed-in tariff*, marked `mb_charge_cutoff_voltage` unsupported on SH-T / SH-RS, optional Battery & overnight load planner, Electricity pricing & cost tracker, Free-energy window tracker, extended firmware strings and forced-charging schedule readback).
+Every entity the integration creates, with the register (or formula) behind it. Updated for **v0.2.7** (added optional direct **AC22E-01** EV charger device over Modbus/TLS with 25 register sensors, 4 binary sensors and poll/connection diagnostics; monotonic drop-to-zero guard on lifetime `total_increasing` counters; SoH-adjusted battery usable energy; derived per-MPPT / per-phase AC power and inverter conversion loss; V1.1.17 SH-T HR `13018` and firmware sub-versions `13295–13324`; *Total EV charge energy* Riemann counter; guarded forced discharge `0xBB` sharing *Force charge state*; optional Battery & overnight load planner, Electricity pricing & cost tracker, and Free-energy window tracker).
 
 Supersedes the v0.1.10 map. What changed in 0.2.0:
 - **Daily consumption** is now the AC energy balance `PV + import − export − 13040 + 13026` (no efficiency factor). The v0.1.10 formula subtracted only PV charging (13012) and multiplied discharge by 0.85.
@@ -15,11 +15,14 @@ Supersedes the v0.1.10 map. What changed in 0.2.0:
 
 | Install | Entities (control off) | Enabled by default |
 |---|---|---|
+| Inverter + iHM + AC22E-01 | **254** (+2 with PVOutput = 256) | 130 |
 | Inverter + iHM | **223** (+2 with PVOutput = 225) | 112 |
+| Inverter + AC22E-01 | **194** (+2 with PVOutput = 196) | 94 |
 | Inverter only | **163** (+2 with PVOutput = 165) | 76 |
 
 223 = 181 register sensors (103 + 32 inverter, 34 + 12 iHM) + 2 *Last successful poll* + 35 derived sensors + 3 binary sensors + 2 *Connection*.
 163 = 135 inverter register sensors + 1 poll + 24 derived (the 11 iHM-only ones are skipped) + 2 binary (no EV charger fault) + 1 connection.
+Adding the optional **AC22E-01** EV charger device adds **+31** entities (**18** enabled by default): 25 register sensors (22 input + 3 holding), 4 binary sensors, 1 *Connection* binary sensor, and 1 *Last successful poll* sensor.
 
 With **Enable free-energy window tracker** on, add 3 read-only entities on the iHM device (inverter device without an iHM): *Free energy active* (`binary_sensor`), *Free energy used* (`sensor`, kWh daily total), and *Free energy remaining* (`sensor`, kWh). Turning it off removes them from the registry again.
 
@@ -32,8 +35,8 @@ With **Enable control** on, add: *Backup reserve* (number) and *Force charge sta
 ## Conventions
 
 - **Unique ID**: `{config_entry.entry_id}_{key}_ems` (`entity.make_unique_id`). Never change a key: history is keyed on it.
-- **Entity ID** (new installs): `{platform}.sungrow_ems_inverter_{slug(name)}` or `{platform}.sungrow_ems_ihomemanager_{slug(name)}` (`entity.default_entity_id`, platforms sensor / binary_sensor / number / select). Existing installs keep whatever is in the entity registry.
-- **Name**: the tables give the entity name. Home Assistant shows `<device name> <entity name>`, e.g. *SH10RS Daily PV generation*, *iHM Battery SoC* (`_attr_has_entity_name = True`). The inverter device is named after its model (IR 5000), falling back to "Inverter" until the model is read or if the code is unknown. On an SH20T the inverter's names start with "SH20T".
+- **Entity ID** (new installs): `{platform}.sungrow_ems_inverter_{slug(name)}`, `{platform}.sungrow_ems_ihomemanager_{slug(name)}`, or `{platform}.sungrow_ems_ev_charger_{slug(name)}` (`entity.default_entity_id`, platforms sensor / binary_sensor / number / select). Existing installs keep whatever is in the entity registry.
+- **Name**: the tables give the entity name. Home Assistant shows `<device name> <entity name>`, e.g. *SH10RS Daily PV generation*, *iHM Battery SoC*, *AC22E-01 Charging power* (`_attr_has_entity_name = True`). The inverter device is named after its model (IR 5000), falling back to "Inverter" until the model is read or if the code is unknown. On an SH20T the inverter's names start with "SH20T".
 - **Register**: `IR` = input register (FC04), `HR` = holding register (FC03). Holding registers in these tables are **read only**; the few that can be written with control on are listed under *Control entities*. The address is the **documented 1-based** address from the PDF; `registers.to_wire()` subtracts 1 on the wire. 32-bit values are **low word first**. `×n` is the scale factor applied to the raw value.
 - **Unit**: the unit Home Assistant shows. iHM power registers are sent in kW and published in **W** (value × 1000, `Kind.IHM_POWER`). Rated/limit values on the iHM (`Kind.IHM_POWER_RATING`) are native W with a suggested display unit of kW, so they show as kW.
 - **Default**: on = enabled by default. `·diag` = entity category diagnostic. "off (iHM) / on (no iHM)" = meter-dependent register (`sensor_types.METER_DEPENDENT_KEYS`, marked ⓜ), switched off by `sensor.py` only when an iHM is configured. Phase B/C sensors (`profiles.THREE_PHASE_KEYS`) are off by default on a single-phase model. On a three-phase model a new install creates them enabled, and an existing install enables them once (`three_phase_entities_enabled`).
@@ -70,8 +73,12 @@ Generated from `registers.BLOCKS`. Every register belongs to exactly one block (
 | `ihm_system` | ihm | FC04 input | 8145–8179 | 35 | every poll | 14 |
 | `ihm_meter_charger` | ihm | FC04 input | 8552–8595 | 44 | every poll | 14 |
 | `ihm_settings` | ihm | FC03 holding | 8024–8052 | 29 | 60 s | 12 |
+| `ac22_info` | ac22 | FC04 input | 21224–21235 | 12 | 3600 s | 3 |
+| `ac22_config` | ac22 | FC04 input | 21262–21273 | 12 | 60 s | 6 |
+| `ac22_realtime` | ac22 | FC04 input | 21300–21322 | 23 | every poll | 13 |
+| `ac22_settings` | ac22 | FC03 holding | 21203–21212 | 10 | 60 s | 3 |
 
-"Every poll" = the coordinator's scan interval (default 10 s for both devices). Inverter settings are read every 300 s because protocol §1.2 rule 6 says read-write registers must not be read frequently through WiNet-S; after a verified write the value is pushed into the coordinator (`async_apply_write`) instead. Input 13050–13079 (fault words) and holding 13050–13100 (EMS settings) share addresses but are different tables; decoding keeps them apart.
+"Every poll" = the coordinator's scan interval (default 10 s for all devices; AC22 follows `inverter_scan_interval`). Inverter settings are read every 300 s because protocol §1.2 rule 6 says read-write registers must not be read frequently through WiNet-S; after a verified write the value is pushed into the coordinator (`async_apply_write`) instead. Input 13050–13079 (fault words) and holding 13050–13100 (EMS settings) share addresses but are different tables; decoding keeps them apart.
 
 ## Register sensors
 
@@ -363,7 +370,9 @@ Opt-in direct Modbus TCP over TLS 1.2 connection to a Sungrow AC22E-01 EV charge
 | `ac22_connection` | `binary_sensor.sungrow_ems_ev_charger_connection` | binary_sensor (`connectivity`, diag) | on | Poll connectivity |
 | `ac22_last_poll` | `sensor.sungrow_ems_ev_charger_last_successful_poll` | sensor (diag) | off | Timestamp of last good AC22 poll |
 
-## Binary sensors (5, +4 with AC22E-01, `binary_sensor.py`)
+## Binary sensors (5, +5 with AC22E-01, `binary_sensor.py`)
+
+(See *AC22E-01 binary sensors & diagnostics* above for the 4 AC22 status binary sensors plus `ac22_connection`.)
 
 | Key | Entity ID | Device class | Default | Inputs | On when |
 |---|---|---|---|---|---|
@@ -373,12 +382,13 @@ Opt-in direct Modbus TCP over TLS 1.2 connection to a Sungrow AC22E-01 EV charge
 | `inverter_connection` | `binary_sensor.sungrow_ems_inverter_connection` | connectivity (diagnostic) | on | poll health | Off once the coordinator has failed `failure_threshold` polls in a row; attribute `last_error` only while off |
 | `ihm_connection` (iHM only) | `binary_sensor.sungrow_ems_ihomemanager_connection` | connectivity (diagnostic) | on | poll health | As above |
 
-## Integration diagnostics (2, +2 with PVOutput)
+## Integration diagnostics (2, +1 with AC22E-01, +2 with PVOutput)
 
 | Key | Entity ID | Default | Notes |
 |---|---|---|---|
 | `inverter_last_poll` | `sensor.sungrow_ems_inverter_last_successful_poll` | off | Timestamp of the last good poll; attributes: `last_value_change`, `seconds_since_value_change`, `consecutive_failures`, `failure_threshold`, `last_error`, `stale_blocks`, `connected`, `last_poll_duration`, `last_poll_requests`, `requests_total`, `timeouts_total`, `reconnects_total` (the per-poll counters are excluded from the recorder) |
 | `ihm_last_poll` | `sensor.sungrow_ems_ihomemanager_last_successful_poll` | off | As above |
+| `ac22_last_poll` | `sensor.sungrow_ems_ev_charger_last_successful_poll` | off | As above (only when AC22E-01 is enabled) |
 | `pvoutput_last_upload` | `sensor.sungrow_ems_inverter_pvoutput_last_upload` | on | Only while PVOutput is enabled; removed from the registry when it is turned off. Restored across restarts. Attributes describe the last attempt |
 | `pvoutput_donation_status` | `sensor.sungrow_ems_inverter_pvoutput_donation_status` | on | "Active" / "Not active" from `X-Rate-Limit-Limit` (≥ 300 = donation), or PVOutput's own error text |
 
@@ -502,8 +512,7 @@ The profile follows IR 5000 while Home Assistant runs. When the model changes (i
 | IR 4950–4951 | Protocol No.: *Reserved* since V1.1.7. Entity `mb_protocol_number` removed in 0.1.9 (`derived.REMOVED_KEYS` deletes it from the registry) |
 | IR 5117–5133 | MPPT 5–10: SH50~125CX only |
 | IR 13200–13207 | Channel 2 meter: not supported on SH3.0-10RS; supported on SH-T (readback candidate) |
-| IR 10741–10749 (unit 2) | Battery pack via WiNet-S. Planned |
-| IR 21216–21322 (AC22 unit) | AC22E device. Planned (only 21203 / 21263 are used, by control) |
+| IR 10741–10749 (unit 2 / 3) | Battery stack telemetry via WiNet-S (optional future candidate) |
 | HR 13001 | DO configuration: not supported on SH3.0-10RS; supported on SH-T |
 | HR 13017 | Forced startup under low SoC: a one-shot command; nothing useful to read |
 | HR 13002–13016, 33274 | Load control: needs the DO port |

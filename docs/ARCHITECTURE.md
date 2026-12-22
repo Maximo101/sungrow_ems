@@ -1,4 +1,4 @@
-# Sungrow EMS — architecture (v0.2.6)
+# Sungrow EMS — architecture (v0.2.7)
 
 How the integration is put together, how data moves through it, and where it can fail. Every name below is a real class, function or constant in `custom_components/sungrow_ems/`.
 
@@ -10,17 +10,20 @@ Read-only by default. With "Enable control" on, a small allowlisted set of setti
 flowchart LR
     subgraph Site["Site network (100 % local)"]
         INV["Sungrow hybrid inverter<br/>via WiNet-S / WiNet-S2<br/>TCP 502, unit 1"]
-        IHM["iHomeManager<br/>TCP 503, unit 247<br/>(1 socket per port)"]
-        AC22["AC22 EV charger<br/>(status via the iHM;<br/>current setpoint via its own<br/>unit behind the WiNet-S)"] --- IHM
+        IHM["iHomeManager (optional)<br/>TCP 503, unit 247<br/>(1 socket per port)"]
+        AC22["AC22E-01 EV charger (optional)<br/>direct Modbus/TLS 516, unit 248<br/>(also summarised via iHM)"]
         BAT["Battery (SBR series)"] --- INV
         IHM -. "controls inverter<br/>(External EMS, 13050 = 3)" .-> INV
+        AC22 -.- IHM
     end
 
     subgraph HA["Home Assistant (sungrow_ems)"]
         HUBI["SungrowModbusHub 'inverter'<br/>modbus.py"]
         HUBH["SungrowModbusHub 'ihm'<br/>modbus.py (1 s pacing)"]
+        HUBE["SungrowModbusHub 'ac22'<br/>modbus.py (TLS 1.2, 0.2 s pacing)"]
         COI["SungrowEmsCoordinator<br/>Device.INVERTER"]
         COH["SungrowEmsCoordinator<br/>Device.IHM"]
+        COE["SungrowEmsCoordinator<br/>Device.AC22"]
         REG["registers.py<br/>map + blocks + decoder"]
         PRO["profiles.py<br/>model profiles + WRITE_TARGETS"]
         ENG["DerivedEngine<br/>derived.py"]
@@ -35,17 +38,22 @@ flowchart LR
 
     INV <-->|"FC04 / FC03 reads; FC06 / FC16 only via SafeWriter"| HUBI
     IHM <-->|"FC04 / FC03 reads; FC06 / FC16 only via SafeWriter"| HUBH
+    AC22 <-->|"FC04 / FC03 reads (TLS 1.2, read-only)"| HUBE
     HUBI --> COI
     HUBH --> COH
+    HUBE --> COE
     REG -. "blocks_for(), decode_tables()" .-> COI
     REG -. "blocks_for(), decode_tables()" .-> COH
+    REG -. "blocks_for(), decode_tables()" .-> COE
     PRO -. "profile (skip blocks, unsupported keys)" .-> COI
     COI -- "SungrowEmsData snapshot" --> ENT
     COH -- "SungrowEmsData snapshot" --> ENT
+    COE -- "SungrowEmsData snapshot" --> ENT
     COI -- listener --> ENG
     COH -- listener --> ENG
     ENG -- "values dict + listeners" --> ENT
     ENG -- listener --> TRK
+    COE -. "EV power exclusion" .-> TRK
     TRK -- listeners --> ENT
     ENT -- "set value / select option / actions" --> CTL
     CTL --> WR
@@ -58,7 +66,7 @@ flowchart LR
     COH -. read .-> PVO
     ENG -. read .-> PVO
     PVO -- "HTTPS (aiohttp)" --> CLOUD[("pvoutput.org")]
-    COI & COH & ENG & TRK & PVO & CTL -.-> DIAG
+    COI & COH & COE & ENG & TRK & PVO & CTL -.-> DIAG
 ```
 
 Layers, bottom to top:
@@ -67,9 +75,9 @@ Layers, bottom to top:
 |---|---|---|---|
 | Register map | `registers.py` | none | `Register`, `Block`, enums, bitfield labels, `BLOCKS` plan, `decode_*`, `validate_map()` at import. Read side only, no write metadata |
 | Profiles and allowlist | `profiles.py` | none | `profile_for(device_type_code)` → `ModelProfile` (family, phases, MPPT count, `skip_blocks`, `unsupported_keys`, `write_targets`); `WRITE_TARGETS` allowlist; `validate_targets()` at import |
-| Transport | `modbus.py` | none | `SungrowModbusHub`: one persistent `AsyncModbusTcpClient` per host:port, lock, pacing, retries, backoff, block splitting, stats; `async_write_holding` (FC06/FC16) |
+| Transport | `modbus.py` | none | `SungrowModbusHub`: one persistent `AsyncModbusTcpClient` (or `AsyncModbusTlsClient` when `use_tls=True`) per host:port, lock, pacing, retries, backoff, block splitting, stats; `async_write_holding` (FC06/FC16) |
 | Write guard | `writer.py` | none | `SafeWriter`: the only caller of `async_write_holding` |
-| Polling | `coordinator.py` | yes | `SungrowEmsCoordinator` per device: due blocks (minus the profile's `skip_blocks`), last-known-good, invalid streaks, device registry updates, `async_apply_write` |
+| Polling | `coordinator.py` | yes | `SungrowEmsCoordinator` per device (inverter, iHM, optional AC22E-01): due blocks (minus the profile's `skip_blocks`), last-known-good, invalid streaks, lifetime counter drop-to-zero guard, device registry updates, `async_apply_write` |
 | Calculation | `derived.py` | yes (entities) | Pure calculators (`SpikeFilter`, `DailyMeter`, `LeftRiemann`, `PowerAverager`, `compute_derived`) + `DerivedEngine` + derived entities |
 | Optional trackers (read-only) | `free_energy.py`, `pricing.py`, `planner.py` | yes | `FreeEnergyTracker` (capped off-peak window), `PricingTracker` (ToU import/FiT tariffs & cost totals), `BatteryPlanner` (hourly EMA load learner, optional external solar forecast + self-calibration) |
 | Control (opt-in) | `controller.py`, `force_charge.py` | yes | `SungrowController` (writer wiring, bounds helpers, AC22 reads), `ForceChargeManager` (state machine, persisted session, restore) |
@@ -103,12 +111,18 @@ sequenceDiagram
         Init->>HubH: _build_hub(pacing max(1.0, option))
         Init->>CoH: SungrowEmsCoordinator(...)
     end
+    opt ac22_enabled and ac22_host
+        Init->>Init: _build_hub(ac22, use_tls, pacing 0.2 s) + SungrowEmsCoordinator(Device.AC22)
+    end
     alt iHM not configured
         Init->>CoI: async_config_entry_first_refresh() (failure → ConfigEntryNotReady)
     else iHM configured
         Init->>CoI: async_refresh()
         Init->>CoH: async_refresh()
         note over Init: Succeeds if at least one device answers; raises ConfigEntryNotReady only if both fail
+    end
+    opt ac22 configured
+        Init->>Init: ac22.async_refresh() (offline logs warning; never blocks setup)
     end
     Init->>Eng: DerivedEngine(inverter, ihm).async_start()
     opt free_energy / pricing / planner enabled
@@ -137,7 +151,7 @@ sequenceDiagram
     participant Timer as DataUpdateCoordinator timer
     participant Co as SungrowEmsCoordinator
     participant Hub as SungrowModbusHub
-    participant Dev as Device (WiNet-S / iHM)
+    participant Dev as Device (WiNet-S / iHM / AC22E-01)
     participant Reg as registers.decode_tables
     participant Ent as CoordinatorEntity entities
     participant Eng as DerivedEngine
@@ -163,7 +177,7 @@ sequenceDiagram
     Hub-->>Co: ReadResult(words, blocks_ok, blocks_failed, blocks_skipped)
     Co->>Reg: result.decode(due)
     Reg-->>Co: DecodeResult(values, raw, invalid)
-    Co->>Co: drop profile.unsupported_keys; update _values/_raw/_updated, streaks, drop keys at threshold
+    Co->>Co: drop profile.unsupported_keys; filter lifetime drop-to-zero; update _values/_raw/_updated, streaks, drop keys at threshold
     Co->>Co: _async_maybe_update_device_registry()
     Co-->>Ent: SungrowEmsData snapshot (frozen) → async_write_ha_state
     Co-->>Eng: listener → _update()
@@ -181,7 +195,7 @@ All state is in memory on the event loop, except what restore-state entities and
 | | `_unsupported` (span → retry time, `UNSUPPORTED_RETRY_SECONDS` = 1 h), `_confirmed`, `_rejection_streak` | per entry load |
 | | `stats: HubStats` (requests, writes, timeouts, connects, rejections, last error …) | per entry load |
 | `SungrowEmsCoordinator` | `_values`, `_raw`, `_updated` (last-known-good per key) | per entry load |
-| | `_invalid_streak`, `_block_last_read`, `_block_fail_streak`, `_failures`, `_last_change`, `_identity_seen` | per entry load |
+| | `_invalid_streak`, `_block_last_read`, `_block_fail_streak`, `_failures`, `_last_change`, `_identity_seen`, `_last_positive_lifetime`, `_lifetime_drop_streak`, `_lifetime_drops_ignored` | per entry load |
 | | `data: SungrowEmsData` (immutable snapshot handed to entities) | replaced each poll and after a verified write |
 | `DerivedEngine` | `import_safe`, `export_safe`, `daily_import`, `daily_export`, `daily_charge_total`, `charge_cumulative`, `battery_average`, `_grid_charge_max`, `_ready`, `values` | per load; the stateful ones are **restored** |
 | `FreeEnergyTracker` | `used_kwh`, `period`, `last_source`, `_ready` | per load; **restored** via `FreeEnergyUsedSensor` (`RestoreSensor`) |
@@ -199,10 +213,10 @@ All state is in memory on the event loop, except what restore-state entities and
 
 - Everything runs on the Home Assistant event loop. No threads, no executor jobs.
 - **One request in flight per socket.** `_transact` and `_transact_write` hold `self._lock` for connect, pacing, request and response. Polls, writes, read-backs and config-flow probes queue on the lock.
-- **Coordinators are independent.** The inverter and the iHM have separate hubs and timers.
-- **Pacing.** iHM: at least 1.0 s between transactions (`MIN_IHM_REQUEST_INTERVAL`), writes included. Inverter: none.
+- **Coordinators are independent.** The inverter, the optional iHM, and the optional AC22E-01 each have their own hub and timer.
+- **Pacing.** iHM: at least 1.0 s between transactions (`MIN_IHM_REQUEST_INTERVAL`), writes included. AC22E-01: 0.2 s (`AC22_REQUEST_INTERVAL`). Inverter: none.
 - **No background reconnects.** pymodbus is created with `retries=0` and `reconnect_delay=0`.
-- **AC22** writes and reads use the inverter hub with the AC22's unit ID (`device_id` override): no second WiNet-S connection.
+- **AC22.** Direct AC22E-01 telemetry uses its own read-only hub (`use_tls=True`, port 516, unit 248). Opt-in *EV charge current* writes (`Ac22CurrentNumber`, HR 21203) still use the inverter hub with the configured `ac22_unit` (`device_id` override): no second WiNet-S connection.
 - **Writes** are serialised per register by the SafeWriter's per-target lock, which is held across the pre-read, write and read-back.
 - **Force charge** monitoring is a coordinator listener (`@callback`) plus an `async_call_later` timeout; finishing runs as a task guarded by `_finishing`.
 - **Derived engine** runs synchronously in coordinator listener callbacks; it does no I/O.
@@ -214,6 +228,7 @@ All state is in memory on the event loop, except what restore-state entities and
 |---|---|---|---|
 | Inverter poll | `DataUpdateCoordinator` | `inverter_scan_interval` (10 s, 5–300) | Every-poll blocks each cycle; identity hourly; settings (FC03) every 300 s |
 | iHM poll | `DataUpdateCoordinator` | `ihm_scan_interval` (10 s, 5–300) | ~3 paced requests per fast poll; identity/software hourly; settings every 60 s |
+| AC22E-01 poll | `DataUpdateCoordinator` | follows `inverter_scan_interval` (default 10 s) | `ac22_realtime` every poll; `ac22_config` / `ac22_settings` every 60 s; `ac22_info` hourly |
 | AC22 charge current | `Ac22CurrentNumber.async_update` | 300 s | Only with control on and an AC22 unit set |
 | Force charge timeout | `async_call_later` | session time limit (default 240 min) | Plus a check on every coordinator update |
 | Restore retry | `async_call_later` | 60 s | Only while a restore failed (device offline) |
@@ -306,7 +321,8 @@ The Connection binary sensor goes off exactly when the coordinator raises `Updat
 | iHM 8024: 1 Self-consumption, 5 Compulsory (app "Forced mode"); 4 VPP needs a heartbeat | iHM Table 4, §3.3.1 | VPP not allowed; AI mode / Time plan codes unknown, select shows `unknown` with `raw_code` / `raw_hex` attributes |
 | iHM 8048 codes 0xA4–0xA7 on SV930.001.00.P014 | site reads 2026-11-15 | Fast / ECO & fast / ECO & economic writable; 0xA7 needs "Allow unverified" |
 | Backup reserve: on grid, SoC below it is emergency-charged up to it | INV §3.3.2 | `method: reserve` forced charge; the inverter holds the level itself |
-| AC22 21203 output current ×0.1 A | community map (unverified) | needs an AC22 unit and "Allow unverified writes" |
+| AC22E-01 direct telemetry: Modbus TCP over TLS 1.2 (self-signed cert), port 516, unit 248, standard MBAP | live probe 2026-12-22 (`LE-01.1E1.001.101.50`) | optional 3rd read-only hub (`use_tls=True`, `CERT_NONE`, 0.2 s pacing); 4 blocks (`ac22_info`/`config`/`realtime`/`settings`) |
+| AC22 21203 output current ×0.1 A | community map (unverified) | needs an AC22 unit behind WiNet-S and "Allow unverified writes" |
 | Grid metering is done by the iHM | site wiring, INV note 1 | inverter meter-dependent registers off by default with an iHM |
 | 5214 battery power: + discharge, − charge | field use | derived split, PVOutput b1 sign flip, mock server |
 | Reported SoC runs 0 % at Min SoC to 100 % at Max SoC | observed | `battery_energy()` scales capacity by the SoC window |
@@ -317,7 +333,7 @@ The Connection binary sensor goes off exactly when the coordinator raises `Updat
 ## 10. Data schemas
 
 ```text
-Register(frozen)    key, device: Device{inverter,ihm}, table: Table{input,holding}, address (1-based),
+Register(frozen)    key, device: Device{inverter,ihm,ac22}, table: Table{input,holding}, address (1-based),
                     dtype: DataType{U16,S16,U32,S32,UTF8}, scale, unit, length (UTF8 only), options,
                     valid_min, valid_max, extra_invalid, verified, note
 Block(frozen)       name, device, table, start, end, refresh_interval, registers
@@ -335,7 +351,7 @@ ReadResult          words{Table: {addr: word}}, blocks_ok, blocks_failed, blocks
 DecodeResult        values, raw, invalid
 SungrowEmsData      values, raw, updated, last_success, consecutive_failures, last_error,
                     stale_blocks, last_change → get(), get_float(), age()
-SungrowEmsRuntimeData  inverter, ihm | None, hubs, derived, free_energy | None, pricing | None,
+SungrowEmsRuntimeData  inverter, ihm | None, ac22 | None, hubs, derived, free_energy | None, pricing | None,
                        planner | None, pvoutput | None, controller | None
 ```
 

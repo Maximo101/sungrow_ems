@@ -70,8 +70,9 @@ class SungrowEmsEntity(SungrowNamedEntity, CoordinatorEntity[SungrowEmsCoordinat
     """Base for entities fed by one device coordinator.
 
     Entities attach to the inverter device (named after its model, e.g.
-    "SH10RS") or the "iHM" device. Entity IDs stay
-    ``sensor.sungrow_ems_inverter_*`` / ``sensor.sungrow_ems_ihomemanager_*``
+    "SH10RS"), the "iHM" device, or the optional "AC22E-01" device. Entity
+    IDs stay ``sensor.sungrow_ems_inverter_*`` /
+    ``sensor.sungrow_ems_ihomemanager_*`` / ``sensor.sungrow_ems_ev_charger_*``
     so they never collide with the original integration.
     """
 

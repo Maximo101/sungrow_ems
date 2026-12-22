@@ -260,7 +260,7 @@ async def async_get_config_entry_diagnostics(
 async def async_get_device_diagnostics(
     hass: HomeAssistant, entry: SungrowEmsConfigEntry, device: DeviceEntry
 ) -> dict[str, Any]:
-    """Per-device diagnostics so inverter and iHM download separate, clearly named files."""
+    """Per-device diagnostics so inverter, iHM and AC22E-01 download separate files."""
     runtime = entry.runtime_data
     is_ihm = any(
         domain == DOMAIN and ident.endswith("_ihm")

@@ -16,6 +16,6 @@ The automated test suite runs against a simulated inverter and iHomeManager, plu
 
 Other SH-series hybrid inverters that implement Sungrow's *Communication Protocol of Residential and Small Industrial Hybrid Inverter* (V1.1.x) should work, because the register map follows the documented protocol and model profiles (`profiles.py`) handle phase counts, MPPT counts and model-specific register support.
 
-The iHomeManager is optional. Without it you still get every inverter sensor, while grid-meter totals, the EV charger and the iHM-based derived sensors are omitted.
+The iHomeManager and AC22E-01 EV charger are both optional and independent. Without an iHomeManager you still get every inverter sensor (and direct AC22E-01 EV charger telemetry if enabled), while iHM grid-meter totals and iHM-based derived sensors are omitted.
 
 **Reports from other models and firmware versions are very welcome** — please open an issue with your inverter model, firmware versions and a diagnostics download.

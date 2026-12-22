@@ -213,3 +213,66 @@ async def test_config_flow_with_ac22_validation(
     assert res["data"][CONF_AC22_ENABLED] is True
     assert res["data"][CONF_AC22_HOST] == "ac22.test"
     assert res["data"][CONF_AC22_USE_TLS] is True
+
+
+async def test_ac22_identity_change_resets_lifetime_guard(
+    hass: HomeAssistant, ac22: FakeDevice
+) -> None:
+    """Changing AC22 device type code resets the lifetime counter guard."""
+    entry = _ac22_entry()
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+
+    coord = entry.runtime_data.ac22
+    assert coord is not None
+    assert coord.data.get("ac22_total_charged_energy") == 185.372
+
+    # Simulate a replacement charger with a different device type code
+    ac22.set("ac22_device_type_code", 0x3F81)
+    ac22.set("ac22_total_charged_energy", 1200)
+    coord._block_last_read.pop("ac22_info", None)
+    await coord.async_refresh()
+    assert coord.data.get("ac22_total_charged_energy") == 1.2
+
+    assert await hass.config_entries.async_unload(entry.entry_id)
+
+
+async def test_planner_prefers_ac22_ev_power_over_ihm(
+    hass: HomeAssistant, ac22: FakeDevice, ihm: FakeDevice
+) -> None:
+    """Overnight Planner excludes direct AC22 charging power before falling back to iHM."""
+    from custom_components.sungrow_ems.const import CONF_PLANNER_ENABLED
+
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        title="Sungrow SH10RS",
+        data={
+            **ENTRY_DATA,
+            CONF_AC22_ENABLED: True,
+            CONF_AC22_HOST: "ac22.test",
+            CONF_AC22_PORT: AC22_PORT,
+            CONF_AC22_DEVICE_ID: DEFAULT_AC22_DEVICE_ID,
+            CONF_AC22_USE_TLS: True,
+        },
+        options={CONF_PLANNER_ENABLED: True},
+        unique_id=SERIAL,
+        version=1,
+        minor_version=4,
+    )
+    ac22.set("ac22_charging_power", 7400)
+    ihm.set("ihm_ev_charger_power", 7100)
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+
+    planner = entry.runtime_data.planner
+    assert planner is not None
+    assert planner._ev_power_w() == 7400.0
+
+    # If AC22 reports 0 W while iHM still sees power, fall back to iHM
+    ac22.set("ac22_charging_power", 0)
+    await entry.runtime_data.ac22.async_refresh()
+    assert planner._ev_power_w() == 7100.0
+
+    assert await hass.config_entries.async_unload(entry.entry_id)

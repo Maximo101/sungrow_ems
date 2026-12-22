@@ -1,8 +1,8 @@
 """Data update coordinators for Sungrow EMS.
 
-One coordinator per physical device (inverter, iHomeManager), each driving
-its own ``SungrowModbusHub``. They poll independently, so a slow or offline
-iHM never delays inverter data and vice versa.
+One coordinator per physical device (inverter, iHomeManager, optional
+AC22E-01 EV charger), each driving its own ``SungrowModbusHub``. They poll
+independently, so a slow or offline device never delays the others.
 
 Reliability model:
   * Per-key last-known-good. A register that comes back as a sentinel or out
@@ -227,8 +227,8 @@ class SungrowEmsCoordinator(DataUpdateCoordinator[SungrowEmsData]):
     def profile(self) -> ModelProfile:
         """Model profile from the inverter's device type code (IR 5000).
 
-        For the iHM coordinator, or before the code is read, this is the
-        cautious "unknown" profile.
+        For the iHM and AC22 coordinators, or before the code is read, this
+        is the cautious "unknown" profile.
         """
         if self.device is not Device.INVERTER:
             return profile_for(None)
@@ -473,11 +473,12 @@ class SungrowEmsCoordinator(DataUpdateCoordinator[SungrowEmsData]):
 
     def _hardware_identity_changed(self, new_values: Mapping[str, Value]) -> bool:
         """True if serial number or device type code changed from a known value."""
-        keys = (
-            ("mb_serial_number", "mb_device_type_code")
-            if self.device is Device.INVERTER
-            else ("ihm_device_type_code",)
-        )
+        if self.device is Device.INVERTER:
+            keys: tuple[str, ...] = ("mb_serial_number", "mb_device_type_code")
+        elif self.device is Device.IHM:
+            keys = ("ihm_device_type_code",)
+        else:
+            keys = ("ac22_device_type_code",)
         for key in keys:
             prev = self._values.get(key)
             curr = new_values.get(key)

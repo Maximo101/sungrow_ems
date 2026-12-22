@@ -8,6 +8,9 @@
   vehicle, 6 Charging completed; fault codes seen in the field: 8, 9 and 10).
 * Inverter fault: any bit set in the inverter's fault registers (13052-13067,
   13072-13077). Alarm-only registers are reported as attributes.
+* AC22E-01 EV charger (optional 3rd device): Car connected (IR 21314 == 1),
+  Charging (IR 21317 == 3), Charger enabled (IR 21268 == 1), and Start
+  charging on plug-in (HR 21212 == 1).
 * Connection (one per device): on while the device is being polled
   successfully, off once its entities have gone unavailable. It only changes
   state on a real connect or disconnect, so it adds nothing to the Activity
