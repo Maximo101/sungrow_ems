@@ -167,6 +167,7 @@ Sungrow EMS bundles ten self-contained Lovelace cards with no external dependenc
 | **Sungrow EMS: Electricity Cost** | `custom:sungrow-ems-cost-card` | Compact summary of live import price, feed-in tariff, net cost today (with supply charge) and yesterday's net cost |
 | **Sungrow EMS: Overnight Planner** | `custom:sungrow-ems-planner-card` | Compact summary of predicted overnight load, required SoC, exportable battery surplus, estimated sunrise SoC, and optional expected export credit & projected daily charge tiles |
 | **Sungrow EMS: Free Energy Window** | `custom:sungrow-ems-free-energy-card` | Compact free-energy / capped off-peak window card showing cap progress, used/remaining kWh, live active consumption, grid import, and estimated time to cap |
+| **Sungrow EMS: Phase Loads** | `custom:sungrow-ems-phase-loads-card` | Three-phase live house load and daily energy breakdown with custom phase labels and optional 3-phase EV exclusion |
 
 **How to add them:** open your dashboard, click **Edit Dashboard → Add Card**, and search for **`sungrow`**:
 

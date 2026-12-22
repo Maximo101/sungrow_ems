@@ -39,9 +39,9 @@ PACKAGE = Path(sensor_types.__file__).parent
 
 
 def test_entity_counts() -> None:
-    # 181 inverter+iHM + 25 AC22 = 206 register sensors; 35 derived; 7 binary
+    # 181 inverter+iHM + 25 AC22 = 206 register sensors; 44 derived; 7 binary
     assert len(SENSOR_DESCRIPTIONS) == 206 == len(REGISTERS_BY_KEY)
-    assert len(DERIVED_SENSORS) == 35
+    assert len(DERIVED_SENSORS) == 44
     assert len(BINARY_SENSORS) == 7
     keys = [d.key for d in (*SENSOR_DESCRIPTIONS, *DERIVED_SENSORS, *BINARY_SENSORS)]
     assert len(keys) == len(set(keys))
@@ -630,3 +630,68 @@ def test_derived_mppt_phase_and_conversion_loss() -> None:
     assert out["inverter_conversion_loss"] == 219
     assert out["battery_details"]["battery_usable_energy"]["battery_soh"] == 95.0
     assert out["battery_details"]["battery_usable_energy"]["soh_applied"] is True
+
+
+def test_backup_phase_house_power_excludes_three_phase_ev() -> None:
+    inv = {
+        "mb_backup_phase_a_power": 9415,
+        "mb_backup_phase_b_power": 2555,
+        "mb_backup_phase_c_power": 5016,
+    }
+    # AC22 3-phase power (7260 W -> 2420 W/phase) is preferred over iHM EV power.
+    out = compute_derived(
+        inv,
+        {"ihm_ev_charger_power": 3000},
+        {},
+        max_daily=200.0,
+        capacity=44.8,
+        ac22={"ac22_charging_power": 7260, "ac22_phase_mode": "Three phase"},
+    )
+    assert out["backup_phase_a_house_power"] == 6995
+    assert out["backup_phase_b_house_power"] == 135
+    assert out["backup_phase_c_house_power"] == 2596
+
+    # Fallback to iHM EV power when AC22 is absent; clamps at 0.
+    out_ihm = compute_derived(
+        {"mb_backup_phase_a_power": 500, "mb_backup_phase_b_power": 1500},
+        {"ihm_ev_charger_power": 3000},
+        {},
+        max_daily=200.0,
+        capacity=44.8,
+    )
+    assert out_ihm["backup_phase_a_house_power"] == 0
+    assert out_ihm["backup_phase_b_house_power"] == 500
+    assert out_ihm["backup_phase_c_house_power"] is None
+
+    # Single-phase AC22 is not subtracted (unknown phase assignment).
+    out_single = compute_derived(
+        inv,
+        {},
+        {},
+        max_daily=200.0,
+        capacity=44.8,
+        ac22={"ac22_charging_power": 7260, "ac22_phase_mode": "Single phase"},
+    )
+    assert out_single["backup_phase_a_house_power"] == 9415
+    assert out_single["backup_phase_b_house_power"] == 2555
+    assert out_single["backup_phase_c_house_power"] == 5016
+
+
+def test_backup_phase_energy_descriptions_are_three_phase_total_increasing() -> None:
+    from custom_components.sungrow_ems.profiles import THREE_PHASE_KEYS
+
+    by_key = {d.key: d for d in DERIVED_SENSORS}
+    for phase in ("a", "b", "c"):
+        for key in (
+            f"backup_phase_{phase}_energy",
+            f"daily_backup_phase_{phase}_energy",
+        ):
+            assert key in THREE_PHASE_KEYS
+            desc = by_key[key]
+            assert desc.entity_registry_enabled_default is False
+            assert desc.device_class is SensorDeviceClass.ENERGY
+            assert desc.state_class is SensorStateClass.TOTAL_INCREASING
+            assert desc.native_unit_of_measurement == UnitOfEnergy.KILO_WATT_HOUR
+        house_key = f"backup_phase_{phase}_house_power"
+        assert house_key in THREE_PHASE_KEYS
+        assert by_key[house_key].entity_registry_enabled_default is False

@@ -559,7 +559,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: SungrowEmsConfigEntry) -
             )
 
     runtime = SungrowEmsRuntimeData(inverter=inverter, ihm=ihm, ac22=ac22, hubs=hubs)
-    runtime.derived = DerivedEngine(hass, entry, inverter, ihm)
+    runtime.derived = DerivedEngine(hass, entry, inverter, ihm, ac22=ac22)
     entry.runtime_data = runtime
     entry.async_on_unload(runtime.derived.async_start())
 

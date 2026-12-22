@@ -3,8 +3,13 @@
 ## Unreleased
 
 ### Added
+- **Per-phase backup energy & non-EV house load sensors (`derived.py`, `profiles.py`, `__init__.py`):** Added nine derived three-phase sensors (`THREE_PHASE_KEYS`, enabled automatically on three-phase inverters, disabled by default on single-phase): restart-safe `total_increasing` cumulative kWh counters (`backup_phase_{a,b,c}_energy`, compatible with the Home Assistant Energy Dashboard *Individual devices* tab), daily kWh meters (`daily_backup_phase_{a,b,c}_energy`), and live per-phase house power excluding three-phase EV charging (`backup_phase_{a,b,c}_house_power`, preferring direct AC22E-01 power and falling back to iHomeManager EV power).
+- **Built-in Phase Loads card (`custom:sungrow-ems-phase-loads-card`):** Eleventh zero-dependency Lovelace card showing live power, proportional share bar, and today's kWh across Phase A, B, and C, with custom phase labels and optional three-phase EV exclusion in the visual editor.
 - **Live forced charge/discharge power adjustment (`sungrow_ems.force_charge_set_power`):** Updates only the active Compulsory power register (`iHM 8026` or `inverter 13052`) through `SafeWriter` while a forced charge or discharge session is running, without cancelling the session or altering the saved pre-session values restored at completion.
 - **Dynamic load-based export throttling in Peak FiT blueprint (`blueprints/automation/sungrow_ems/peak_fit_surplus_export.yaml`):** Added optional `dynamic_load_throttle` mode (with configurable `load_power_sensor`, `max_discharge_power_kw`, `min_discharge_power_kw`, `load_threshold_w` default `1500 W`, and `power_step_kw` deadband) that scales forced discharge power down as house load rises above the threshold (e.g. when air conditioning runs), ramps it back up when load drops using `sungrow_ems.force_charge_set_power`, and starts fresh from maximum power each day while restoring the previous setting at cut-off.
+
+### Fixed
+- **Energy Breakdown (`custom:sungrow-ems-energy-bar-card`) Day-view Net cost lag:** On the **Day** view (when using default cost entities), the `Net` summary pill now reads the live `daily_net_cost` sensor directly instead of waiting for Home Assistant's completed hourly recorder statistics, so it always matches **Net Cost Today** on the *Electricity Cost* card in real time (even mid-hour during Peak FiT export).
 
 ## 0.2.7 (2026-12-22)
 

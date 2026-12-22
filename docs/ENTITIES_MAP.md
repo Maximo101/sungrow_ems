@@ -15,13 +15,13 @@ Supersedes the v0.1.10 map. What changed in 0.2.0:
 
 | Install | Entities (control off) | Enabled by default |
 |---|---|---|
-| Inverter + iHM + AC22E-01 | **254** (+2 with PVOutput = 256) | 130 |
-| Inverter + iHM | **223** (+2 with PVOutput = 225) | 112 |
-| Inverter + AC22E-01 | **194** (+2 with PVOutput = 196) | 94 |
-| Inverter only | **163** (+2 with PVOutput = 165) | 76 |
+| Inverter + iHM + AC22E-01 | **263** (+2 with PVOutput = 265) | 130 |
+| Inverter + iHM | **232** (+2 with PVOutput = 234) | 112 |
+| Inverter + AC22E-01 | **203** (+2 with PVOutput = 205) | 94 |
+| Inverter only | **172** (+2 with PVOutput = 174) | 76 |
 
-223 = 181 register sensors (103 + 32 inverter, 34 + 12 iHM) + 2 *Last successful poll* + 35 derived sensors + 3 binary sensors + 2 *Connection*.
-163 = 135 inverter register sensors + 1 poll + 24 derived (the 11 iHM-only ones are skipped) + 2 binary (no EV charger fault) + 1 connection.
+232 = 181 register sensors (103 + 32 inverter, 34 + 12 iHM) + 2 *Last successful poll* + 44 derived sensors + 3 binary sensors + 2 *Connection*.
+172 = 135 inverter register sensors + 1 poll + 33 derived (the 11 iHM-only ones are skipped) + 2 binary (no EV charger fault) + 1 connection.
 Adding the optional **AC22E-01** EV charger device adds **+31** entities (**18** enabled by default): 25 register sensors (22 input + 3 holding), 4 binary sensors, 1 *Connection* binary sensor, and 1 *Last successful poll* sensor.
 
 With **Enable free-energy window tracker** on, add 3 read-only entities on the iHM device (inverter device without an iHM): *Free energy active* (`binary_sensor`), *Free energy used* (`sensor`, kWh daily total), and *Free energy remaining* (`sensor`, kWh). Turning it off removes them from the registry again.
@@ -283,7 +283,7 @@ Generated from `registers.BLOCKS`. Every register belongs to exactly one block (
 | `ihm_active_power_limitation` | `sensor.sungrow_ems_ihomemanager_active_power_limitation` | Active power limitation | — | off ·diag | HR 8051 U16 | `ihm_settings` (60 s) | iHM V1.0.2 |
 | `ihm_active_power_limit_ratio` | `sensor.sungrow_ems_ihomemanager_active_power_limit_ratio` | Active power limit ratio | % | off ·diag | HR 8052 U16 ×0.1 | `ihm_settings` (60 s) | iHM V1.0.2 |
 
-## Derived sensors (35, `derived.py`)
+## Derived sensors (44, `derived.py`)
 
 Computed by `DerivedEngine` on every update of either coordinator and at local midnight. The 11 marked **iHM only** (`requires_ihm=True`) are not created without an iHM. A derived sensor is unavailable when any input is missing; inputs are never treated as 0. All are enabled by default. Option names refer to `const.py` (`CONF_*`).
 
@@ -323,6 +323,15 @@ Computed by `DerivedEngine` on every update of either coordinator and at local m
 | `phase_a_power` | `sensor.sungrow_ems_inverter_phase_a_power` | W | measurement | IR 5019, 13031 | `round(V × I)` |
 | `phase_b_power` | `sensor.sungrow_ems_inverter_phase_b_power` | W | measurement | IR 5020, 13032 | `round(V × I)` (`THREE_PHASE_KEYS`, disabled on 1-phase) |
 | `phase_c_power` | `sensor.sungrow_ems_inverter_phase_c_power` | W | measurement | IR 5021, 13033 | `round(V × I)` (`THREE_PHASE_KEYS`, disabled on 1-phase) |
+| `backup_phase_a_house_power` | `sensor.sungrow_ems_inverter_backup_phase_a_house_power` | W | measurement | IR 5723, EV power (AC22 21308 else iHM 8594) | `max(round(5723 − EV / 3), 0)` when 3-phase EV (`THREE_PHASE_KEYS`, disabled on 1-phase) |
+| `backup_phase_b_house_power` | `sensor.sungrow_ems_inverter_backup_phase_b_house_power` | W | measurement | IR 5724, EV power (AC22 21308 else iHM 8594) | `max(round(5724 − EV / 3), 0)` when 3-phase EV (`THREE_PHASE_KEYS`, disabled on 1-phase) |
+| `backup_phase_c_house_power` | `sensor.sungrow_ems_inverter_backup_phase_c_house_power` | W | measurement | IR 5725, EV power (AC22 21308 else iHM 8594) | `max(round(5725 − EV / 3), 0)` when 3-phase EV (`THREE_PHASE_KEYS`, disabled on 1-phase) |
+| `backup_phase_a_energy` | `sensor.sungrow_ems_inverter_backup_phase_a_energy` | kWh | total_increasing | IR 5723 | `LeftRiemann` of `max(5723, 0)`; intervals > 300 s skipped. Restored across restarts; compatible with HA Energy Dashboard (`THREE_PHASE_KEYS`, disabled on 1-phase) |
+| `backup_phase_b_energy` | `sensor.sungrow_ems_inverter_backup_phase_b_energy` | kWh | total_increasing | IR 5724 | `LeftRiemann` of `max(5724, 0)` (as above; `THREE_PHASE_KEYS`, disabled on 1-phase) |
+| `backup_phase_c_energy` | `sensor.sungrow_ems_inverter_backup_phase_c_energy` | kWh | total_increasing | IR 5725 | `LeftRiemann` of `max(5725, 0)` (as above; `THREE_PHASE_KEYS`, disabled on 1-phase) |
+| `daily_backup_phase_a_energy` | `sensor.sungrow_ems_inverter_daily_backup_phase_a_energy` | kWh | total_increasing | `backup_phase_a_energy` | `DailyMeter` of `backup_phase_a_energy`; resets at local midnight, restored (`THREE_PHASE_KEYS`, disabled on 1-phase) |
+| `daily_backup_phase_b_energy` | `sensor.sungrow_ems_inverter_daily_backup_phase_b_energy` | kWh | total_increasing | `backup_phase_b_energy` | `DailyMeter` of `backup_phase_b_energy`; resets at local midnight, restored (`THREE_PHASE_KEYS`, disabled on 1-phase) |
+| `daily_backup_phase_c_energy` | `sensor.sungrow_ems_inverter_daily_backup_phase_c_energy` | kWh | total_increasing | `backup_phase_c_energy` | `DailyMeter` of `backup_phase_c_energy`; resets at local midnight, restored (`THREE_PHASE_KEYS`, disabled on 1-phase) |
 | `inverter_conversion_loss` | `sensor.sungrow_ems_inverter_inverter_conversion_loss` | W (diagnostic) | measurement | IR 5017, 5214, 13034 | `max(round(PV DC + Battery − AC output), 0)` |
 
 ## AC22E-01 EV charger (optional 3rd device, +31 entities when enabled)

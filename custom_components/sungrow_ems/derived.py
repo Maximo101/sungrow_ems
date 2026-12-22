@@ -539,6 +539,7 @@ def compute_derived(
     capacity: float | None,
     off_grid: bool | None = None,
     average_battery_w: float | None = None,
+    ac22: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
     """All non-stateful derived values. A value is None when an input is missing.
 
@@ -721,6 +722,20 @@ def compute_derived(
         v = _f(inv.get(f"mb_phase_{phase}_voltage"))
         c = _f(inv.get(f"mb_phase_{phase}_current"))
         out[f"phase_{phase}_power"] = None if v is None or c is None else round(v * c)
+
+    # --- Per-phase house power (backup port minus 3-phase EV share) ---------
+    ac22_map = ac22 or {}
+    ev_w = _f(ac22_map.get("ac22_charging_power"))
+    if ev_w is None:
+        ev_w = _f(ihm.get("ihm_ev_charger_power"))
+    ev_single_phase = ac22_map.get("ac22_phase_mode") == "Single phase"
+    ev_per_phase_w = 0.0 if ev_w is None or ev_single_phase else max(ev_w, 0.0) / 3.0
+    for phase in ("a", "b", "c"):
+        bp = _f(inv.get(f"mb_backup_phase_{phase}_power"))
+        out[f"backup_phase_{phase}_house_power"] = (
+            None if bp is None else max(round(bp - ev_per_phase_w), 0)
+        )
+
     dc_w = _f(inv.get("mb_total_dc_power"))
     ac_w = _f(inv.get("mb_total_active_power"))
     if dc_w is None or battery_w is None or ac_w is None:
@@ -751,6 +766,12 @@ DAILY_EXPORT = "daily_export"
 BATTERY_CHARGE_CUMULATIVE = "battery_charge_cumulative"
 DAILY_BATTERY_CHARGE_TOTAL = "daily_battery_charge_total"
 EV_CHARGE_CUMULATIVE = "ev_charge_cumulative"
+BACKUP_PHASE_A_ENERGY = "backup_phase_a_energy"
+BACKUP_PHASE_B_ENERGY = "backup_phase_b_energy"
+BACKUP_PHASE_C_ENERGY = "backup_phase_c_energy"
+DAILY_BACKUP_PHASE_A_ENERGY = "daily_backup_phase_a_energy"
+DAILY_BACKUP_PHASE_B_ENERGY = "daily_backup_phase_b_energy"
+DAILY_BACKUP_PHASE_C_ENERGY = "daily_backup_phase_c_energy"
 
 _DAILY_BALANCE_KEYS: Final[tuple[str, ...]] = (
     "daily_consumption",
@@ -789,11 +810,14 @@ class DerivedEngine:
         entry: SungrowEmsConfigEntry,
         inverter: SungrowEmsCoordinator,
         ihm: SungrowEmsCoordinator | None,
+        *,
+        ac22: SungrowEmsCoordinator | None = None,
     ) -> None:
         self.hass = hass
         self.entry = entry
         self.inverter = inverter
         self.ihm = ihm
+        self.ac22 = ac22
 
         max_jump = float(get_option(entry, CONF_SPIKE_MAX_JUMP, DEFAULT_SPIKE_MAX_JUMP))
         rebaseline = int(
@@ -823,6 +847,12 @@ class DerivedEngine:
         self.charge_cumulative = LeftRiemann(max_gap=INTEGRATION_MAX_GAP_SECONDS)
         self.daily_charge_total = DailyMeter(max_delta=max_jump)
         self.ev_charge_cumulative = LeftRiemann(max_gap=INTEGRATION_MAX_GAP_SECONDS)
+        self.backup_phase_a_energy = LeftRiemann(max_gap=INTEGRATION_MAX_GAP_SECONDS)
+        self.backup_phase_b_energy = LeftRiemann(max_gap=INTEGRATION_MAX_GAP_SECONDS)
+        self.backup_phase_c_energy = LeftRiemann(max_gap=INTEGRATION_MAX_GAP_SECONDS)
+        self.daily_backup_phase_a_energy = DailyMeter(max_delta=max_jump)
+        self.daily_backup_phase_b_energy = DailyMeter(max_delta=max_jump)
+        self.daily_backup_phase_c_energy = DailyMeter(max_delta=max_jump)
         self.battery_average = PowerAverager(window=BATTERY_POWER_AVERAGE_SECONDS)
         self._battery_status: str | None = None
 
@@ -842,6 +872,8 @@ class DerivedEngine:
         ]
         if self.ihm is not None:
             unsubs.append(self.ihm.async_add_listener(self._async_handle_ihm))
+        if self.ac22 is not None:
+            unsubs.append(self.ac22.async_add_listener(self._async_handle_ac22))
         unsubs.append(
             async_track_time_change(
                 self.hass, self._async_midnight, hour=0, minute=0, second=0
@@ -915,6 +947,10 @@ class DerivedEngine:
     @callback
     def _async_handle_ihm(self) -> None:
         self._async_handle_update(trigger=Device.IHM)
+
+    @callback
+    def _async_handle_ac22(self) -> None:
+        self._async_handle_update(trigger=Device.AC22)
 
     @callback
     def _async_handle_update(
@@ -1013,6 +1049,38 @@ class DerivedEngine:
         ):
             self.ev_charge_cumulative.update(ev_charging_w, now)
 
+        for phase, cum_key, daily_key, cum_comp, daily_comp in (
+            (
+                "a",
+                BACKUP_PHASE_A_ENERGY,
+                DAILY_BACKUP_PHASE_A_ENERGY,
+                self.backup_phase_a_energy,
+                self.daily_backup_phase_a_energy,
+            ),
+            (
+                "b",
+                BACKUP_PHASE_B_ENERGY,
+                DAILY_BACKUP_PHASE_B_ENERGY,
+                self.backup_phase_b_energy,
+                self.daily_backup_phase_b_energy,
+            ),
+            (
+                "c",
+                BACKUP_PHASE_C_ENERGY,
+                DAILY_BACKUP_PHASE_C_ENERGY,
+                self.backup_phase_c_energy,
+                self.daily_backup_phase_c_energy,
+            ),
+        ):
+            bp_w = _f(inv.get(f"mb_backup_phase_{phase}_power"))
+            bp_pos_w = None if bp_w is None else max(bp_w, 0.0)
+            if cum_key in ready and (
+                trigger is Device.INVERTER or newly_ready == cum_key
+            ):
+                cum_comp.update(bp_pos_w, now)
+            if daily_key in ready and cum_key in ready:
+                daily_comp.update(cum_comp.value, today)
+
         # Start the average again whenever the battery changes direction, so
         # the time estimates never mix charging and discharging samples.
         if trigger is Device.INVERTER or self._battery_status is None:
@@ -1073,6 +1141,7 @@ class DerivedEngine:
             capacity=self.battery_capacity,
             off_grid=self.off_grid,
             average_battery_w=self.battery_average.mean,
+            ac22=self._inputs(self.ac22),
         )
 
         # Fast inverter (23:55-23:59): inverter already reset to 0 while HA
@@ -1127,6 +1196,30 @@ class DerivedEngine:
                 return self.charge_cumulative.value
             case "ev_charge_cumulative":
                 return self.ev_charge_cumulative.value
+            case "backup_phase_a_energy":
+                return self.backup_phase_a_energy.value
+            case "backup_phase_b_energy":
+                return self.backup_phase_b_energy.value
+            case "backup_phase_c_energy":
+                return self.backup_phase_c_energy.value
+            case "daily_backup_phase_a_energy":
+                return (
+                    self.daily_backup_phase_a_energy.value
+                    if self.daily_backup_phase_a_energy.period
+                    else None
+                )
+            case "daily_backup_phase_b_energy":
+                return (
+                    self.daily_backup_phase_b_energy.value
+                    if self.daily_backup_phase_b_energy.period
+                    else None
+                )
+            case "daily_backup_phase_c_energy":
+                return (
+                    self.daily_backup_phase_c_energy.value
+                    if self.daily_backup_phase_c_energy.period
+                    else None
+                )
             case "daily_battery_charge_total":
                 return (
                     self.daily_charge_total.value
@@ -1454,6 +1547,90 @@ DERIVED_SENSORS: tuple[SungrowDerivedSensorEntityDescription, ...] = (
         **_POWER,
     ),
     SungrowDerivedSensorEntityDescription(
+        key="backup_phase_a_house_power",
+        name="Backup phase A house power",
+        device=Device.INVERTER,
+        entity_registry_enabled_default=False,
+        icon="mdi:home-lightning-bolt",
+        **_POWER,
+    ),
+    SungrowDerivedSensorEntityDescription(
+        key="backup_phase_b_house_power",
+        name="Backup phase B house power",
+        device=Device.INVERTER,
+        entity_registry_enabled_default=False,
+        icon="mdi:home-lightning-bolt",
+        **_POWER,
+    ),
+    SungrowDerivedSensorEntityDescription(
+        key="backup_phase_c_house_power",
+        name="Backup phase C house power",
+        device=Device.INVERTER,
+        entity_registry_enabled_default=False,
+        icon="mdi:home-lightning-bolt",
+        **_POWER,
+    ),
+    SungrowDerivedSensorEntityDescription(
+        key=BACKUP_PHASE_A_ENERGY,
+        name="Backup phase A energy",
+        device=Device.INVERTER,
+        kind="integral",
+        entity_registry_enabled_default=False,
+        state_class=SensorStateClass.TOTAL_INCREASING,
+        icon="mdi:flash",
+        **_ENERGY,
+    ),
+    SungrowDerivedSensorEntityDescription(
+        key=BACKUP_PHASE_B_ENERGY,
+        name="Backup phase B energy",
+        device=Device.INVERTER,
+        kind="integral",
+        entity_registry_enabled_default=False,
+        state_class=SensorStateClass.TOTAL_INCREASING,
+        icon="mdi:flash",
+        **_ENERGY,
+    ),
+    SungrowDerivedSensorEntityDescription(
+        key=BACKUP_PHASE_C_ENERGY,
+        name="Backup phase C energy",
+        device=Device.INVERTER,
+        kind="integral",
+        entity_registry_enabled_default=False,
+        state_class=SensorStateClass.TOTAL_INCREASING,
+        icon="mdi:flash",
+        **_ENERGY,
+    ),
+    SungrowDerivedSensorEntityDescription(
+        key=DAILY_BACKUP_PHASE_A_ENERGY,
+        name="Daily backup phase A energy",
+        device=Device.INVERTER,
+        kind="meter",
+        entity_registry_enabled_default=False,
+        state_class=SensorStateClass.TOTAL_INCREASING,
+        icon="mdi:flash",
+        **_ENERGY,
+    ),
+    SungrowDerivedSensorEntityDescription(
+        key=DAILY_BACKUP_PHASE_B_ENERGY,
+        name="Daily backup phase B energy",
+        device=Device.INVERTER,
+        kind="meter",
+        entity_registry_enabled_default=False,
+        state_class=SensorStateClass.TOTAL_INCREASING,
+        icon="mdi:flash",
+        **_ENERGY,
+    ),
+    SungrowDerivedSensorEntityDescription(
+        key=DAILY_BACKUP_PHASE_C_ENERGY,
+        name="Daily backup phase C energy",
+        device=Device.INVERTER,
+        kind="meter",
+        entity_registry_enabled_default=False,
+        state_class=SensorStateClass.TOTAL_INCREASING,
+        icon="mdi:flash",
+        **_ENERGY,
+    ),
+    SungrowDerivedSensorEntityDescription(
         key="inverter_conversion_loss",
         name="Inverter conversion loss",
         device=Device.INVERTER,
@@ -1779,6 +1956,12 @@ def async_build_derived_sensors(
         BATTERY_CHARGE_CUMULATIVE: engine.charge_cumulative,
         DAILY_BATTERY_CHARGE_TOTAL: engine.daily_charge_total,
         EV_CHARGE_CUMULATIVE: engine.ev_charge_cumulative,
+        BACKUP_PHASE_A_ENERGY: engine.backup_phase_a_energy,
+        BACKUP_PHASE_B_ENERGY: engine.backup_phase_b_energy,
+        BACKUP_PHASE_C_ENERGY: engine.backup_phase_c_energy,
+        DAILY_BACKUP_PHASE_A_ENERGY: engine.daily_backup_phase_a_energy,
+        DAILY_BACKUP_PHASE_B_ENERGY: engine.daily_backup_phase_b_energy,
+        DAILY_BACKUP_PHASE_C_ENERGY: engine.daily_backup_phase_c_energy,
     }
 
     entities: list[SensorEntity] = []

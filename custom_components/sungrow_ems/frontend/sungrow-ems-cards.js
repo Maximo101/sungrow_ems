@@ -13,6 +13,7 @@
  *   8. custom:sungrow-ems-planner-card             (Compact Overnight Load & Surplus Planner)
  *   9. custom:sungrow-ems-energy-distribution-card (Period Energy Distribution Flow Diagram)
  *  10. custom:sungrow-ems-free-energy-card         (Compact Free-Energy Window & Active Consumption)
+ *  11. custom:sungrow-ems-phase-loads-card         (Three-Phase Live Load & Daily Energy Breakdown)
  */
 
 (() => {
@@ -80,6 +81,15 @@
     exportableSurplusKwh: "sensor.sungrow_ems_ihomemanager_exportable_battery_surplus",
     exportableSurplusSoc: "sensor.sungrow_ems_ihomemanager_exportable_surplus_soc",
     estimatedSunriseSoc: "sensor.sungrow_ems_ihomemanager_estimated_sunrise_soc",
+    backupPhaseAPower: "sensor.sungrow_ems_inverter_backup_phase_a_power",
+    backupPhaseBPower: "sensor.sungrow_ems_inverter_backup_phase_b_power",
+    backupPhaseCPower: "sensor.sungrow_ems_inverter_backup_phase_c_power",
+    backupPhaseAHousePower: "sensor.sungrow_ems_inverter_backup_phase_a_house_power",
+    backupPhaseBHousePower: "sensor.sungrow_ems_inverter_backup_phase_b_house_power",
+    backupPhaseCHousePower: "sensor.sungrow_ems_inverter_backup_phase_c_house_power",
+    dailyBackupPhaseAEnergy: "sensor.sungrow_ems_inverter_daily_backup_phase_a_energy",
+    dailyBackupPhaseBEnergy: "sensor.sungrow_ems_inverter_daily_backup_phase_b_energy",
+    dailyBackupPhaseCEnergy: "sensor.sungrow_ems_inverter_daily_backup_phase_c_energy",
   };
 
   /* ------------------------------------------------------------------ *
@@ -2518,6 +2528,24 @@
       this._hass = hass;
       if (first || Date.now() - this._lastFetch > 60_000) {
         this._fetchStats(first);
+      } else if (
+        this._range === "day" &&
+        !this._config.cost_entity &&
+        !this._config.credit_entity
+      ) {
+        const dailyNetEntity = findOptionalEntity(
+          hass,
+          DEFAULT_ENTITIES.dailyNetCost,
+          "_daily_net_cost"
+        );
+        const liveSig =
+          dailyNetEntity && hass?.states?.[dailyNetEntity]
+            ? hass.states[dailyNetEntity].state
+            : "";
+        if (liveSig !== this._lastLiveNetSig) {
+          this._lastLiveNetSig = liveSig;
+          this._render();
+        }
       }
     }
 
@@ -2833,8 +2861,26 @@
         const creditSum = this._sumStatChange(costIds.credit);
         const currency = this._hass?.config?.currency || "$";
         const pills = [`<span class="pill">PV ${pvSum.toFixed(1)} kWh</span>`];
-        if (costSum !== null || creditSum !== null) {
-          const net = (costSum || 0) - (creditSum || 0);
+        let net = null;
+        if (
+          this._range === "day" &&
+          !this._config.cost_entity &&
+          !this._config.credit_entity
+        ) {
+          const dailyNetEntity = findOptionalEntity(
+            this._hass,
+            DEFAULT_ENTITIES.dailyNetCost,
+            "_daily_net_cost"
+          );
+          if (dailyNetEntity) {
+            net = getNumericState(this._hass, dailyNetEntity);
+            this._lastLiveNetSig = this._hass?.states?.[dailyNetEntity]?.state ?? "";
+          }
+        }
+        if (net === null && (costSum !== null || creditSum !== null)) {
+          net = (costSum || 0) - (creditSum || 0);
+        }
+        if (net !== null) {
           pills.push(`<span class="pill ${net < 0 ? "credit" : ""}">Net ${escapeHtml(formatCurrency(net, currency))}</span>`);
         }
         summaryHtml = `<div class="pills">${pills.join("")}</div>`;
@@ -4543,6 +4589,556 @@
   }
 
   /* ------------------------------------------------------------------ *
+   * Card 11: Phase Loads (Three-Phase Live Power & Daily Energy)
+   * ------------------------------------------------------------------ */
+
+  class SungrowPhaseLoadsCard extends HTMLElement {
+    constructor() {
+      super();
+      this.attachShadow({ mode: "open" });
+      this._config = {};
+      this._hass = null;
+      this._lastSig = "";
+    }
+
+    static getStubConfig(hass) {
+      const cfg = {
+        title: "Phase Loads",
+        phase_a_power_entity: findOptionalEntity(
+          hass,
+          DEFAULT_ENTITIES.backupPhaseAPower,
+          "_backup_phase_a_power"
+        ),
+        phase_b_power_entity: findOptionalEntity(
+          hass,
+          DEFAULT_ENTITIES.backupPhaseBPower,
+          "_backup_phase_b_power"
+        ),
+        phase_c_power_entity: findOptionalEntity(
+          hass,
+          DEFAULT_ENTITIES.backupPhaseCPower,
+          "_backup_phase_c_power"
+        ),
+        phase_a_energy_entity: findOptionalEntity(
+          hass,
+          DEFAULT_ENTITIES.dailyBackupPhaseAEnergy,
+          "_daily_backup_phase_a_energy"
+        ),
+        phase_b_energy_entity: findOptionalEntity(
+          hass,
+          DEFAULT_ENTITIES.dailyBackupPhaseBEnergy,
+          "_daily_backup_phase_b_energy"
+        ),
+        phase_c_energy_entity: findOptionalEntity(
+          hass,
+          DEFAULT_ENTITIES.dailyBackupPhaseCEnergy,
+          "_daily_backup_phase_c_energy"
+        ),
+      };
+      const evEntity = findOptionalEntity(
+        hass,
+        [DEFAULT_ENTITIES.ac22Power, DEFAULT_ENTITIES.evPower],
+        "_charging_power"
+      );
+      if (evEntity) cfg.ev_power_entity = evEntity;
+      return cfg;
+    }
+
+    static getConfigForm() {
+      return {
+        schema: [
+          { name: "title", selector: { text: {} } },
+          { name: "exclude_ev", selector: { boolean: {} } },
+          { name: "phase_a_label", selector: { text: {} } },
+          { name: "phase_b_label", selector: { text: {} } },
+          { name: "phase_c_label", selector: { text: {} } },
+          { name: "phase_a_power_entity", selector: { entity: { domain: "sensor" } } },
+          { name: "phase_b_power_entity", selector: { entity: { domain: "sensor" } } },
+          { name: "phase_c_power_entity", selector: { entity: { domain: "sensor" } } },
+          { name: "phase_a_energy_entity", selector: { entity: { domain: "sensor" } } },
+          { name: "phase_b_energy_entity", selector: { entity: { domain: "sensor" } } },
+          { name: "phase_c_energy_entity", selector: { entity: { domain: "sensor" } } },
+          { name: "ev_power_entity", selector: { entity: { domain: "sensor" } } },
+        ],
+        computeLabel: (schema) => {
+          const labels = {
+            title: "Card title",
+            exclude_ev: "Show house load excluding 3-phase EV as primary power",
+            phase_a_label: "Phase A label (optional)",
+            phase_b_label: "Phase B label (optional)",
+            phase_c_label: "Phase C label (optional)",
+            phase_a_power_entity: "Phase A power entity",
+            phase_b_power_entity: "Phase B power entity",
+            phase_c_power_entity: "Phase C power entity",
+            phase_a_energy_entity: "Phase A daily energy entity (optional)",
+            phase_b_energy_entity: "Phase B daily energy entity (optional)",
+            phase_c_energy_entity: "Phase C daily energy entity (optional)",
+            ev_power_entity: "EV charger power entity (optional)",
+          };
+          return labels[schema.name] || schema.name;
+        },
+      };
+    }
+
+    setConfig(config) {
+      this._config = { ...(config || {}) };
+      this._lastSig = "";
+      this._render();
+    }
+
+    _resolve() {
+      const cfg = this._config;
+      const excludeEv = Boolean(cfg.exclude_ev);
+      const powerA =
+        cfg.phase_a_power_entity ||
+        (excludeEv
+          ? findOptionalEntity(
+              this._hass,
+              [DEFAULT_ENTITIES.backupPhaseAHousePower, DEFAULT_ENTITIES.backupPhaseAPower],
+              "_backup_phase_a_house_power"
+            )
+          : findOptionalEntity(
+              this._hass,
+              DEFAULT_ENTITIES.backupPhaseAPower,
+              "_backup_phase_a_power"
+            ));
+      const powerB =
+        cfg.phase_b_power_entity ||
+        (excludeEv
+          ? findOptionalEntity(
+              this._hass,
+              [DEFAULT_ENTITIES.backupPhaseBHousePower, DEFAULT_ENTITIES.backupPhaseBPower],
+              "_backup_phase_b_house_power"
+            )
+          : findOptionalEntity(
+              this._hass,
+              DEFAULT_ENTITIES.backupPhaseBPower,
+              "_backup_phase_b_power"
+            ));
+      const powerC =
+        cfg.phase_c_power_entity ||
+        (excludeEv
+          ? findOptionalEntity(
+              this._hass,
+              [DEFAULT_ENTITIES.backupPhaseCHousePower, DEFAULT_ENTITIES.backupPhaseCPower],
+              "_backup_phase_c_house_power"
+            )
+          : findOptionalEntity(
+              this._hass,
+              DEFAULT_ENTITIES.backupPhaseCPower,
+              "_backup_phase_c_power"
+            ));
+      const houseA = findOptionalEntity(
+        this._hass,
+        DEFAULT_ENTITIES.backupPhaseAHousePower,
+        "_backup_phase_a_house_power"
+      );
+      const houseB = findOptionalEntity(
+        this._hass,
+        DEFAULT_ENTITIES.backupPhaseBHousePower,
+        "_backup_phase_b_house_power"
+      );
+      const houseC = findOptionalEntity(
+        this._hass,
+        DEFAULT_ENTITIES.backupPhaseCHousePower,
+        "_backup_phase_c_house_power"
+      );
+      const energyA =
+        cfg.phase_a_energy_entity ||
+        findOptionalEntity(
+          this._hass,
+          DEFAULT_ENTITIES.dailyBackupPhaseAEnergy,
+          "_daily_backup_phase_a_energy"
+        );
+      const energyB =
+        cfg.phase_b_energy_entity ||
+        findOptionalEntity(
+          this._hass,
+          DEFAULT_ENTITIES.dailyBackupPhaseBEnergy,
+          "_daily_backup_phase_b_energy"
+        );
+      const energyC =
+        cfg.phase_c_energy_entity ||
+        findOptionalEntity(
+          this._hass,
+          DEFAULT_ENTITIES.dailyBackupPhaseCEnergy,
+          "_daily_backup_phase_c_energy"
+        );
+      const evPower =
+        cfg.ev_power_entity ||
+        findOptionalEntity(
+          this._hass,
+          [DEFAULT_ENTITIES.ac22Power, DEFAULT_ENTITIES.evPower],
+          "_charging_power"
+        );
+      return {
+        excludeEv,
+        powerA,
+        powerB,
+        powerC,
+        houseA,
+        houseB,
+        houseC,
+        energyA,
+        energyB,
+        energyC,
+        evPower,
+      };
+    }
+
+    set hass(hass) {
+      this._hass = hass;
+      const e = this._resolve();
+      const ids = [
+        e.powerA,
+        e.powerB,
+        e.powerC,
+        e.houseA,
+        e.houseB,
+        e.houseC,
+        e.energyA,
+        e.energyB,
+        e.energyC,
+        e.evPower,
+      ];
+      const sig =
+        ids
+          .map((id) => `${id}:${id && hass?.states?.[id] ? hass.states[id].state : ""}`)
+          .join("|") +
+        `|${this._config.exclude_ev ? 1 : 0}|${this._config.phase_a_label || ""}|${
+          this._config.phase_b_label || ""
+        }|${this._config.phase_c_label || ""}`;
+      if (sig !== this._lastSig) {
+        this._lastSig = sig;
+        this._render();
+      }
+    }
+
+    getCardSize() {
+      return 4;
+    }
+
+    getGridOptions() {
+      return {
+        rows: 4,
+        columns: 6,
+        min_rows: 3,
+        min_columns: 6,
+      };
+    }
+
+    _render() {
+      if (!this.shadowRoot) return;
+      const cfg = this._config;
+      const title = cfg.title || "Phase Loads";
+      const e = this._resolve();
+
+      const evW = e.evPower ? getPowerWatts(this._hass, e.evPower) : null;
+      const evActive = evW !== null && evW >= 50;
+
+      const phases = [
+        {
+          key: "a",
+          label: cfg.phase_a_label || "Phase A",
+          color: COLORS.solar,
+          powerEntity: e.powerA,
+          houseEntity: e.houseA,
+          energyEntity: e.energyA,
+        },
+        {
+          key: "b",
+          label: cfg.phase_b_label || "Phase B",
+          color: COLORS.grid,
+          powerEntity: e.powerB,
+          houseEntity: e.houseB,
+          energyEntity: e.energyB,
+        },
+        {
+          key: "c",
+          label: cfg.phase_c_label || "Phase C",
+          color: COLORS.soc,
+          powerEntity: e.powerC,
+          houseEntity: e.houseC,
+          energyEntity: e.energyC,
+        },
+      ].map((p) => {
+        const powerW = p.powerEntity ? getPowerWatts(this._hass, p.powerEntity) : null;
+        const houseW = p.houseEntity ? getPowerWatts(this._hass, p.houseEntity) : null;
+        const energyKwh = p.energyEntity ? getEnergyKwh(this._hass, p.energyEntity) : null;
+        return { ...p, powerW, houseW, energyKwh };
+      });
+
+      const hasAnyPower = phases.some((p) => p.powerW !== null);
+      const hasAnyEnergy = phases.some((p) => p.energyKwh !== null);
+      const totalPowerW = hasAnyPower
+        ? phases.reduce((sum, p) => sum + Math.max(p.powerW ?? 0, 0), 0)
+        : null;
+      const totalEnergyKwh = hasAnyEnergy
+        ? phases.reduce((sum, p) => sum + Math.max(p.energyKwh ?? 0, 0), 0)
+        : null;
+
+      let bodyHtml = "";
+      if (!hasAnyPower && !hasAnyEnergy) {
+        bodyHtml = `
+          <div class="empty">
+            No three-phase backup load sensors found. Enable the inverter's Backup phase A/B/C
+            power and energy sensors, or select them in the card editor.
+          </div>
+        `;
+      } else {
+        const barSegments = phases
+          .map((p) => {
+            const pct =
+              totalPowerW && totalPowerW > 0 && p.powerW !== null
+                ? (Math.max(p.powerW, 0) / totalPowerW) * 100
+                : 0;
+            return `<div class="seg" style="width:${pct.toFixed(1)}%;background:${p.color};" title="${escapeHtml(
+              p.label
+            )}: ${escapeHtml(formatPower(p.powerW))} (${Math.round(pct)}%)"></div>`;
+          })
+          .join("");
+
+        const rowsHtml = phases
+          .map((p) => {
+            const livePct =
+              totalPowerW && totalPowerW > 0 && p.powerW !== null
+                ? Math.round((Math.max(p.powerW, 0) / totalPowerW) * 100)
+                : null;
+            const energyPct =
+              totalEnergyKwh && totalEnergyKwh > 0 && p.energyKwh !== null
+                ? Math.round((Math.max(p.energyKwh, 0) / totalEnergyKwh) * 100)
+                : null;
+            const subHouse =
+              !e.excludeEv &&
+              evActive &&
+              p.houseW !== null &&
+              p.powerW !== null &&
+              Math.abs(p.powerW - p.houseW) >= 50
+                ? `<div class="sub">House: ${escapeHtml(formatPower(p.houseW))}</div>`
+                : "";
+            const energyBlock =
+              p.energyKwh !== null
+                ? `
+                  <div class="energy" data-entity="${escapeHtml(p.energyEntity)}">
+                    <div class="energy-val">${escapeHtml(formatEnergy(p.energyKwh))}</div>
+                    <div class="sub">${energyPct !== null ? `${energyPct}% today` : "today"}</div>
+                  </div>
+                `
+                : "";
+            return `
+              <div class="row">
+                <div class="row-main" data-entity="${escapeHtml(p.powerEntity)}">
+                  <span class="dot" style="background:${p.color};"></span>
+                  <div class="row-lbl">
+                    <div class="lbl">${escapeHtml(p.label)}</div>
+                    <div class="sub">${livePct !== null ? `${livePct}% of live load` : ""}</div>
+                  </div>
+                  <div class="row-pwr">
+                    <div class="val">${escapeHtml(formatPower(p.powerW))}</div>
+                    ${subHouse}
+                  </div>
+                </div>
+                ${energyBlock}
+              </div>
+            `;
+          })
+          .join("");
+
+        const footerNote = evActive
+          ? `<div class="foot">EV charging: ${escapeHtml(formatPower(evW))}${
+              e.excludeEv ? " (excluded above)" : ""
+            }</div>`
+          : "";
+
+        bodyHtml = `
+          <div class="bar-wrap">
+            <div class="bar-bg">${barSegments}</div>
+          </div>
+          <div class="rows">${rowsHtml}</div>
+          ${footerNote}
+        `;
+      }
+
+      const hdrBadges = [
+        totalPowerW !== null
+          ? `<span class="badge">${escapeHtml(formatPower(totalPowerW))}</span>`
+          : "",
+        totalEnergyKwh !== null
+          ? `<span class="badge muted">${escapeHtml(formatEnergy(totalEnergyKwh))} today</span>`
+          : "",
+      ]
+        .filter(Boolean)
+        .join("");
+
+      this.shadowRoot.innerHTML = `
+        <style>
+          :host { display: block; height: 100%; }
+          ha-card {
+            height: 100%;
+            box-sizing: border-box;
+            padding: 14px 16px;
+            display: flex;
+            flex-direction: column;
+            gap: 10px;
+          }
+          .hdr {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 8px;
+          }
+          .title {
+            font-size: 0.95rem;
+            font-weight: 600;
+            color: var(--primary-text-color);
+            white-space: nowrap;
+            overflow: hidden;
+            text-overflow: ellipsis;
+          }
+          .badges {
+            display: flex;
+            align-items: center;
+            gap: 6px;
+            flex-shrink: 0;
+          }
+          .badge {
+            font-size: 0.72rem;
+            font-weight: 600;
+            padding: 2px 8px;
+            border-radius: 999px;
+            color: var(--primary-text-color);
+            background: rgba(148, 163, 184, 0.18);
+            font-variant-numeric: tabular-nums;
+            white-space: nowrap;
+          }
+          .badge.muted {
+            color: var(--secondary-text-color);
+          }
+          .bar-wrap {
+            display: flex;
+            flex-direction: column;
+          }
+          .bar-bg {
+            display: flex;
+            height: 8px;
+            border-radius: 999px;
+            background: var(--divider-color, rgba(128,128,128,0.22));
+            overflow: hidden;
+            gap: 2px;
+          }
+          .seg {
+            height: 100%;
+            transition: width 0.3s ease;
+          }
+          .rows {
+            display: flex;
+            flex-direction: column;
+            gap: 6px;
+            flex: 1;
+            justify-content: center;
+          }
+          .row {
+            display: flex;
+            align-items: center;
+            gap: 10px;
+          }
+          .row-main {
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            flex: 1;
+            min-width: 0;
+            padding: 4px 6px;
+            border-radius: 6px;
+            cursor: pointer;
+          }
+          .row-main:hover, .energy:hover {
+            background: var(--secondary-background-color, rgba(128,128,128,0.08));
+          }
+          .dot {
+            width: 8px;
+            height: 8px;
+            border-radius: 50%;
+            flex-shrink: 0;
+          }
+          .row-lbl {
+            flex: 1;
+            min-width: 0;
+          }
+          .lbl {
+            font-size: 0.82rem;
+            font-weight: 500;
+            color: var(--primary-text-color);
+            white-space: nowrap;
+            overflow: hidden;
+            text-overflow: ellipsis;
+          }
+          .row-pwr {
+            text-align: right;
+            flex-shrink: 0;
+          }
+          .val {
+            font-size: 0.95rem;
+            font-weight: 700;
+            color: var(--primary-text-color);
+            font-variant-numeric: tabular-nums;
+            white-space: nowrap;
+          }
+          .energy {
+            text-align: right;
+            flex-shrink: 0;
+            min-width: 72px;
+            padding: 4px 6px;
+            border-radius: 6px;
+            cursor: pointer;
+            border-left: 1px solid var(--divider-color, rgba(128,128,128,0.18));
+          }
+          .energy-val {
+            font-size: 0.85rem;
+            font-weight: 600;
+            color: var(--primary-text-color);
+            font-variant-numeric: tabular-nums;
+            white-space: nowrap;
+          }
+          .sub {
+            font-size: 0.7rem;
+            color: var(--secondary-text-color);
+            font-variant-numeric: tabular-nums;
+            white-space: nowrap;
+          }
+          .foot {
+            font-size: 0.72rem;
+            color: ${COLORS.ev};
+            font-variant-numeric: tabular-nums;
+          }
+          .empty {
+            font-size: 0.85rem;
+            color: var(--secondary-text-color);
+            line-height: 1.45;
+          }
+        </style>
+        <ha-card>
+          <div class="hdr">
+            <div class="title">${escapeHtml(title)}</div>
+            <div class="badges">${hdrBadges}</div>
+          </div>
+          ${bodyHtml}
+        </ha-card>
+      `;
+
+      this.shadowRoot.querySelectorAll("[data-entity]").forEach((el) => {
+        const eid = el.getAttribute("data-entity");
+        if (eid) {
+          el.addEventListener("click", (ev) => {
+            ev.stopPropagation();
+            openMoreInfo(this, eid);
+          });
+        }
+      });
+    }
+  }
+
+  /* ------------------------------------------------------------------ *
    * Register custom elements and Home Assistant card picker metadata
    * ------------------------------------------------------------------ */
 
@@ -4606,6 +5202,12 @@
       cls: SungrowFreeEnergyCard,
       name: "Sungrow EMS: Free Energy Window",
       description: "Compact free-energy / capped off-peak window tracker showing used/remaining kWh, active house consumption, live grid import, and estimated time to cap.",
+    },
+    {
+      type: "sungrow-ems-phase-loads-card",
+      cls: SungrowPhaseLoadsCard,
+      name: "Sungrow EMS: Phase Loads",
+      description: "Three-phase live house load and daily energy breakdown with custom phase labels and optional 3-phase EV charger exclusion.",
     },
   ];
 

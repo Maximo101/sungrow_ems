@@ -69,6 +69,7 @@ def test_cards_bundle_defines_all_cards_and_valid_entity_ids() -> None:
         "sungrow-ems-planner-card",
         "sungrow-ems-energy-distribution-card",
         "sungrow-ems-free-energy-card",
+        "sungrow-ems-phase-loads-card",
     )
     for card_type in expected_cards:
         assert f'type: "{card_type}"' in source
@@ -87,6 +88,11 @@ def test_cards_bundle_defines_all_cards_and_valid_entity_ids() -> None:
     assert 'name: "export_rate_entity"' in source
     assert 'name: "export_rate"' in source
     assert 'name: "daily_net_cost_entity"' in source
+    # Phase Loads exposes optional EV exclusion toggle and custom phase labels.
+    assert 'name: "exclude_ev"' in source
+    assert 'name: "phase_a_label"' in source
+    assert 'name: "phase_b_label"' in source
+    assert 'name: "phase_c_label"' in source
 
     # Cross-check every quoted sungrow_ems sensor ID in DEFAULT_ENTITIES against
     # docs/ENTITIES_MAP.md so typos are caught automatically.
