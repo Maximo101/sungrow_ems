@@ -138,8 +138,47 @@ def test_peak_fit_blueprint_supports_optional_enable_toggle() -> None:
     PLATFORM_SCHEMA(config)
 
     trigger_ids = {t["id"] for t in config["triggers"]}
-    assert {"start", "toggle_off", "cutoff"} <= trigger_ids
+    assert {"start", "toggle_off", "throttle_check", "cutoff"} <= trigger_ids
     assert (
         config["trigger_variables"]["enable_toggle_entity"]
         == "input_boolean.peak_fit_export_enabled"
     )
+
+
+def test_peak_fit_blueprint_supports_dynamic_load_throttle() -> None:
+    """Peak FiT blueprint validates with dynamic load-based export throttling."""
+    path = (
+        Path(__file__).parent.parent
+        / "blueprints/automation/sungrow_ems/peak_fit_surplus_export.yaml"
+    )
+    data: Any = yaml_util.load_yaml_dict(str(path))
+    blueprint = models.Blueprint(
+        data,
+        path=path.name,
+        expected_domain="automation",
+        schema=AUTOMATION_BLUEPRINT_SCHEMA,
+    )
+    inputs: dict[str, Any] = {
+        name: "sensor.battery_soc"
+        for name in blueprint.inputs
+        if name.endswith("_sensor")
+    }
+    inputs.update(
+        {
+            "dynamic_load_throttle": True,
+            "load_power_sensor": "sensor.sungrow_ems_ihomemanager_load_power",
+            "max_discharge_power_kw": 10.0,
+            "min_discharge_power_kw": 2.0,
+            "load_threshold_w": 1500,
+            "power_step_kw": 1.0,
+        }
+    )
+    rendered = models.BlueprintInputs(
+        blueprint, {"use_blueprint": {"path": path.name, "input": inputs}}
+    )
+    rendered.validate()
+    config = rendered.async_substitute()
+    config["alias"] = "peak_fit_dynamic_throttle"
+    PLATFORM_SCHEMA(config)
+
+    assert "sungrow_ems.force_charge_set_power" in path.read_text(encoding="utf-8")

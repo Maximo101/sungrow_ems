@@ -382,6 +382,47 @@ class ForceChargeManager:
         self.controller.async_notify()
         return session
 
+    async def async_set_power(self, power_kw: float) -> float:
+        """Adjust charge/discharge power while a Compulsory session is active.
+
+        Updates only the power register (iHM 8026 or inverter 13052) through
+        SafeWriter without touching the mode/command registers or the stored
+        ``previous`` snapshot that will be restored when the session ends.
+        """
+        if not self.active or self._finishing or self.session is None:
+            raise _invalid(
+                "force_charge_idle",
+                "no forced charge or discharge is running",
+            )
+        method = Method(self.session.method)
+        if method is Method.RESERVE:
+            raise _invalid(
+                "force_charge_method",
+                "reserve method does not use a power setpoint",
+            )
+        new_kw = round(float(power_kw), 1)
+        if new_kw <= 0:
+            raise _invalid("force_charge_power", "power must be above 0 kW")
+        if method is Method.IHM_COMPULSORY:
+            key = "ihm_charge_power"
+            value: float | int = new_kw
+        else:
+            key = "inverter_charge_power"
+            value = round(new_kw * 1000)
+
+        result = await self.controller.async_write(key, value, bounds=self._bounds(key))
+        self.session.power_kw = new_kw
+        await self._async_save()
+        if result.changed:
+            _LOGGER.info(
+                "Forced %s power updated to %.1f kW (%s)",
+                self.session.direction,
+                new_kw,
+                method,
+            )
+        self.controller.async_notify()
+        return new_kw
+
     async def async_cancel(self, *, direction: Direction | None = None) -> None:
         if not self.active:
             raise _invalid(

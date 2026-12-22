@@ -721,3 +721,66 @@ def test_device_info_field_supports_dataclass_and_dict() -> None:
     assert _device_info_field(dc, "model") == "SH20T @ inverter.test"
     assert _device_info_field({"name": "iHM"}, "name") == "iHM"
     assert _device_info_field({"name": "iHM"}, "hw_version") is None
+
+
+async def test_force_charge_set_power_live_adjustment(
+    hass: HomeAssistant, inverter: FakeDevice, ihm: FakeDevice, clock: Clock
+) -> None:
+    """force_charge_set_power updates only 8026 mid-session and preserves restore."""
+    entry = _entry()
+    await _setup(hass, entry)
+
+    # Idle -> refused.
+    with pytest.raises(ServiceValidationError, match="no forced charge or discharge"):
+        await hass.services.async_call(
+            DOMAIN, "force_charge_set_power", {"power_kw": 5.0}, blocking=True
+        )
+
+    # Reserve method -> refused (no power setpoint).
+    await hass.services.async_call(
+        DOMAIN,
+        "force_charge_start",
+        {"target_soc": 80, "method": "reserve"},
+        blocking=True,
+    )
+    with pytest.raises(ServiceValidationError, match="reserve method"):
+        await hass.services.async_call(
+            DOMAIN, "force_charge_set_power", {"power_kw": 5.0}, blocking=True
+        )
+    await hass.services.async_call(DOMAIN, "force_charge_cancel", {}, blocking=True)
+
+    # Start forced discharge at 10.0 kW.
+    clock.t += 60
+    ihm.writes.clear()
+    await hass.services.async_call(
+        DOMAIN,
+        "force_discharge_start",
+        {"target_soc": 40, "power_kw": 10.0},
+        blocking=True,
+    )
+    assert hass.states.get(FC_STATE).state == "discharging"
+    assert hass.states.get(FC_STATE).attributes["power_kw"] == 10.0
+    assert len(ihm.writes) == 3
+
+    # Throttle down to 4.5 kW mid-session: only 8026 is written.
+    clock.t += 60
+    resp = await hass.services.async_call(
+        DOMAIN,
+        "force_charge_set_power",
+        {"power_kw": 4.5},
+        blocking=True,
+        return_response=True,
+    )
+    assert resp == {
+        "direction": "discharge",
+        "method": "ihm_compulsory",
+        "power_kw": 4.5,
+    }
+    assert _writes(ihm)[3:] == [(8026, [45, 0])]
+    assert hass.states.get(FC_STATE).attributes["power_kw"] == 4.5
+
+    # Cancel still restores original pre-session values (mode 1, 0xAA, 0.0 kW).
+    clock.t += 60
+    await hass.services.async_call(DOMAIN, "force_discharge_cancel", {}, blocking=True)
+    assert _writes(ihm)[4:] == [(8024, [1]), (8025, [0xAA]), (8026, [0, 0])]
+    assert hass.states.get(FC_STATE).state == "aborted"

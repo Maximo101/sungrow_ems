@@ -102,6 +102,7 @@ from .const import (
     PLATFORMS,
     RECONNECT_BACKOFF_MAX,
     SERVICE_FORCE_CHARGE_CANCEL,
+    SERVICE_FORCE_CHARGE_SET_POWER,
     SERVICE_FORCE_CHARGE_START,
     SERVICE_FORCE_DISCHARGE_CANCEL,
     SERVICE_FORCE_DISCHARGE_START,
@@ -174,6 +175,14 @@ _FORCE_DISCHARGE_START_SCHEMA = vol.Schema(
     }
 )
 _FORCE_CANCEL_SCHEMA = vol.Schema({vol.Optional(ATTR_CONFIG_ENTRY_ID): cv.string})
+_FORCE_SET_POWER_SCHEMA = vol.Schema(
+    {
+        vol.Optional(ATTR_CONFIG_ENTRY_ID): cv.string,
+        vol.Required(ATTR_POWER_KW): vol.All(
+            vol.Coerce(float), vol.Range(min=0.1, max=50)
+        ),
+    }
+)
 
 #: Entities disabled by default from 0.1.1 after live validation (they read 0
 #: or garbage on an SH10RS behind an iHM). The 1.1 -> 1.2 migration disables
@@ -320,6 +329,20 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     async def _async_force_cancel(call: ServiceCall) -> None:
         await _controllers(call)[0].force_charge.async_cancel()
 
+    async def _async_force_set_power(call: ServiceCall) -> ServiceResponse:
+        controller = _controllers(call)[0]
+        new_kw = await controller.force_charge.async_set_power(
+            float(call.data[ATTR_POWER_KW])
+        )
+        if not call.return_response:
+            return None
+        session = controller.force_charge.session
+        return {
+            "direction": session.direction if session else None,
+            "method": session.method if session else None,
+            "power_kw": new_kw,
+        }
+
     async def _async_force_discharge_start(call: ServiceCall) -> ServiceResponse:
         controller = _controllers(call)[0]
         session = await controller.force_charge.async_start_discharge(
@@ -362,6 +385,13 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
         SERVICE_FORCE_CHARGE_CANCEL,
         _async_force_cancel,
         schema=_FORCE_CANCEL_SCHEMA,
+    )
+    hass.services.async_register(
+        DOMAIN,
+        SERVICE_FORCE_CHARGE_SET_POWER,
+        _async_force_set_power,
+        schema=_FORCE_SET_POWER_SCHEMA,
+        supports_response=SupportsResponse.OPTIONAL,
     )
     hass.services.async_register(
         DOMAIN,

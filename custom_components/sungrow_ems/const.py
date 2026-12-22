@@ -263,6 +263,7 @@ MAX_FORCE_CHARGE_TIMEOUT: Final = 720
 SERVICE_SET_BACKUP_RESERVE: Final = "set_backup_reserve"
 SERVICE_FORCE_CHARGE_START: Final = "force_charge_start"
 SERVICE_FORCE_CHARGE_CANCEL: Final = "force_charge_cancel"
+SERVICE_FORCE_CHARGE_SET_POWER: Final = "force_charge_set_power"
 SERVICE_FORCE_DISCHARGE_START: Final = "force_discharge_start"
 SERVICE_FORCE_DISCHARGE_CANCEL: Final = "force_discharge_cancel"
 ATTR_PERCENT: Final = "percent"

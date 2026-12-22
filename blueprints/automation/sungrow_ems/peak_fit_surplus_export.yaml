@@ -97,6 +97,78 @@ blueprint:
       default: true
       selector:
         boolean:
+    dynamic_load_throttle:
+      name: Dynamic load-based export throttling (optional)
+      description: >-
+        When enabled, dynamically reduces forced discharge power during the peak
+        window whenever house load exceeds the threshold below (for example when
+        air conditioning is running) and ramps it back up when load drops.
+        Automatically starts fresh from maximum power each day and restores the
+        previous setting at cut-off.
+      default: false
+      selector:
+        boolean:
+    load_power_sensor:
+      name: House load power sensor
+      description: >-
+        Used when Dynamic load-based export throttling is enabled. For Sungrow
+        EMS, pick "Load power" on the iHM device (W).
+      default: sensor.sungrow_ems_ihomemanager_load_power
+      selector:
+        entity:
+          filter:
+            - domain: sensor
+    max_discharge_power_kw:
+      name: Maximum forced discharge power
+      description: >-
+        Normal forced discharge power when house load is at or below the
+        threshold (kW). Used when Dynamic load-based export throttling is on.
+      default: 10.0
+      selector:
+        number:
+          min: 1.0
+          max: 30.0
+          step: 0.5
+          unit_of_measurement: kW
+          mode: box
+    min_discharge_power_kw:
+      name: Minimum forced discharge power
+      description: >-
+        Floor for dynamic load-based throttling when house load is heavy (kW).
+      default: 2.0
+      selector:
+        number:
+          min: 0.5
+          max: 15.0
+          step: 0.5
+          unit_of_measurement: kW
+          mode: box
+    load_threshold_w:
+      name: House load threshold
+      description: >-
+        House load at or below this value runs at maximum forced discharge
+        power. Load above this value is subtracted from the discharge setpoint.
+      default: 1500
+      selector:
+        number:
+          min: 0
+          max: 10000
+          step: 100
+          unit_of_measurement: W
+          mode: box
+    power_step_kw:
+      name: Minimum power adjustment step
+      description: >-
+        Only update the discharge power setpoint when the target changes by at
+        least this amount (kW), avoiding unnecessary Modbus writes.
+      default: 1.0
+      selector:
+        number:
+          min: 0.5
+          max: 5.0
+          step: 0.5
+          unit_of_measurement: kW
+          mode: box
     surplus_sensor:
       name: Exportable battery surplus sensor
       description: For Sungrow EMS, pick "Exportable battery surplus" on the iHM device.
@@ -187,6 +259,12 @@ variables:
   peak_fit_rate: !input peak_fit_rate
   enable_toggle_entity: !input enable_toggle
   auto_reset_toggle: !input auto_reset_toggle
+  dynamic_load_throttle: !input dynamic_load_throttle
+  load_power_entity: !input load_power_sensor
+  max_discharge_power_kw: !input max_discharge_power_kw
+  min_discharge_power_kw: !input min_discharge_power_kw
+  load_threshold_w: !input load_threshold_w
+  power_step_kw: !input power_step_kw
   surplus_entity: !input surplus_sensor
   required_soc_entity: !input required_soc_sensor
   battery_soc_entity: !input battery_soc_sensor
@@ -205,6 +283,9 @@ triggers:
     value_template: >-
       {{ (enable_toggle_entity | default('') | string | trim != '')
          and is_state(enable_toggle_entity, 'off') }}
+  - trigger: time_pattern
+    minutes: "/3"
+    id: throttle_check
   - trigger: time
     at: !input cutoff_time
     id: cutoff
@@ -241,10 +322,27 @@ actions:
               - condition: template
                 value_template: "{{ cur_soc > stop_soc }}"
             then:
-              - action: sungrow_ems.force_discharge_start
-                data:
-                  target_soc: "{{ stop_soc }}"
-                  timeout_minutes: "{{ timeout_minutes | int(120) }}"
+              - if:
+                  - condition: template
+                    value_template: "{{ dynamic_load_throttle }}"
+                then:
+                  - variables:
+                      initial_power_kw: >-
+                        {% set load_w = states(load_power_entity) | float(0) %}
+                        {% set excess_kw = [((load_w - (load_threshold_w | float(1500))) / 1000.0), 0.0] | max %}
+                        {% set raw_kw = (max_discharge_power_kw | float(10.0)) - excess_kw %}
+                        {% set clamped = [[raw_kw, min_discharge_power_kw | float(2.0)] | max, max_discharge_power_kw | float(10.0)] | min %}
+                        {{ ((clamped * 2) | round(0) / 2) | round(1) }}
+                  - action: sungrow_ems.force_discharge_start
+                    data:
+                      target_soc: "{{ stop_soc }}"
+                      power_kw: "{{ initial_power_kw }}"
+                      timeout_minutes: "{{ timeout_minutes | int(120) }}"
+                else:
+                  - action: sungrow_ems.force_discharge_start
+                    data:
+                      target_soc: "{{ stop_soc }}"
+                      timeout_minutes: "{{ timeout_minutes | int(120) }}"
               - sequence: !input start_extra_actions
               - action: !input notify_action
                 data:
@@ -261,6 +359,34 @@ actions:
                   message: >-
                     Battery {{ cur_soc }} % is at or below conservative stop SoC
                     {{ stop_soc }} % (required {{ req_soc }} % + {{ extra_buffer_pct }} % buffer).
+
+      - conditions:
+          - condition: trigger
+            id: throttle_check
+          - condition: template
+            value_template: >-
+              {{ dynamic_load_throttle
+                 and is_state(force_charge_state_entity, 'discharging') }}
+        sequence:
+          - variables:
+              target_kw: >-
+                {% set load_w = states(load_power_entity) | float(0) %}
+                {% set excess_kw = [((load_w - (load_threshold_w | float(1500))) / 1000.0), 0.0] | max %}
+                {% set raw_kw = (max_discharge_power_kw | float(10.0)) - excess_kw %}
+                {% set clamped = [[raw_kw, min_discharge_power_kw | float(2.0)] | max, max_discharge_power_kw | float(10.0)] | min %}
+                {{ ((clamped * 2) | round(0) / 2) | round(1) }}
+              current_kw: >-
+                {{ state_attr(force_charge_state_entity, 'power_kw')
+                   | float(max_discharge_power_kw | float(10.0)) }}
+          - if:
+              - condition: template
+                value_template: >-
+                  {{ ((target_kw | float) - (current_kw | float)) | abs
+                     >= (power_step_kw | float(1.0)) }}
+            then:
+              - action: sungrow_ems.force_charge_set_power
+                data:
+                  power_kw: "{{ target_kw }}"
 
       - conditions:
           - condition: trigger

@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Added
+- **Live forced charge/discharge power adjustment (`sungrow_ems.force_charge_set_power`):** Updates only the active Compulsory power register (`iHM 8026` or `inverter 13052`) through `SafeWriter` while a forced charge or discharge session is running, without cancelling the session or altering the saved pre-session values restored at completion.
+- **Dynamic load-based export throttling in Peak FiT blueprint (`blueprints/automation/sungrow_ems/peak_fit_surplus_export.yaml`):** Added optional `dynamic_load_throttle` mode (with configurable `load_power_sensor`, `max_discharge_power_kw`, `min_discharge_power_kw`, `load_threshold_w` default `1500 W`, and `power_step_kw` deadband) that scales forced discharge power down as house load rises above the threshold (e.g. when air conditioning runs), ramps it back up when load drops using `sungrow_ems.force_charge_set_power`, and starts fresh from maximum power each day while restoring the previous setting at cut-off.
+
 ## 0.2.7 (2026-12-22)
 
 ### Added

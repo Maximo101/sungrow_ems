@@ -559,6 +559,20 @@
         }
       }
     },
+    "force_charge_set_power": {
+      "name": "Set forced charge/discharge power",
+      "description": "Updates the charge or discharge power setpoint (iHM 8026 or inverter 13052) while a Compulsory forced charge or discharge is running, without cancelling the session or changing what gets restored afterwards. Needs Enable control.",
+      "fields": {
+        "config_entry_id": {
+          "name": "Config entry",
+          "description": "The Sungrow EMS entry. Only needed when more than one has control enabled."
+        },
+        "power_kw": {
+          "name": "Power",
+          "description": "New charge or discharge power setpoint in kW (within the live hardware limit)."
+        }
+      }
+    },
     "force_discharge_start": {
       "name": "Start forced discharge",
       "description": "Discharges the battery down to a target SoC, then restores the previous energy management settings. Ends on the target, on the time limit, on cancel and when Home Assistant stops. Refuses targets below Min SoC or Backup reserve. Needs Enable control.",
