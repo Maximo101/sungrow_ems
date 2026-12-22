@@ -1028,8 +1028,146 @@ IHM_SETTING_SENSORS: tuple[SungrowSensorEntityDescription, ...] = (
     ),
 )
 
+# ---------------------------------------------------------------------------
+# AC22E-01 EV charger (optional 3rd device, Modbus/TLS port 516, unit 248)
+# ---------------------------------------------------------------------------
+
+AC22_SENSORS: tuple[SungrowSensorEntityDescription, ...] = (
+    _d(
+        "ac22_device_type_code",
+        "Device type",
+        "enum",
+        enabled=False,
+        diagnostic=True,
+    ),
+    _d(
+        "ac22_phase_mode",
+        "Phase mode",
+        "enum",
+        diagnostic=True,
+        icon="mdi:sine-wave",
+    ),
+    _d(
+        "ac22_firmware_version",
+        "Firmware version",
+        "text",
+        enabled=False,
+        diagnostic=True,
+    ),
+    _d(
+        "ac22_rated_voltage",
+        "Rated voltage",
+        "voltage",
+        enabled=False,
+        diagnostic=True,
+    ),
+    _d(
+        "ac22_max_charging_current",
+        "Maximum charging current",
+        "current",
+        diagnostic=True,
+    ),
+    _d(
+        "ac22_offline_charging_current",
+        "Offline charging current",
+        "current",
+        diagnostic=True,
+    ),
+    _d(
+        "ac22_charger_enabled",
+        "Charger enabled state",
+        "enum",
+        enabled=False,
+        diagnostic=True,
+    ),
+    _d(
+        "ac22_min_charging_power",
+        "Minimum charging power",
+        "power_w",
+        diagnostic=True,
+    ),
+    _d(
+        "ac22_max_charging_power",
+        "Maximum charging power",
+        "power_w",
+        diagnostic=True,
+    ),
+    _d(
+        "ac22_total_charged_energy",
+        "Total charged energy",
+        "energy",
+        icon="mdi:ev-station",
+    ),
+    _d("ac22_phase_a_voltage", "Phase A voltage", "voltage", enabled=False),
+    _d("ac22_phase_a_current", "Phase A current", "current", enabled=False),
+    _d("ac22_phase_b_voltage", "Phase B voltage", "voltage", enabled=False),
+    _d("ac22_phase_b_current", "Phase B current", "current", enabled=False),
+    _d("ac22_phase_c_voltage", "Phase C voltage", "voltage", enabled=False),
+    _d("ac22_phase_c_current", "Phase C current", "current", enabled=False),
+    _d("ac22_charging_power", "Charging power", "power_w", icon="mdi:ev-station"),
+    _d(
+        "ac22_session_energy",
+        "Session energy",
+        "energy",
+        icon="mdi:ev-station",
+    ),
+    _d(
+        "ac22_control_pilot_voltage",
+        "Control pilot voltage",
+        "voltage",
+        diagnostic=True,
+    ),
+    _d(
+        "ac22_car_connected",
+        "Car connected state",
+        "enum",
+        enabled=False,
+        diagnostic=True,
+    ),
+    _d(
+        "ac22_charging_status",
+        "Charging status",
+        "enum",
+        icon="mdi:ev-station",
+    ),
+    _d(
+        "ac22_offered_charging_current",
+        "Offered charging current",
+        "current",
+        icon="mdi:current-ac",
+    ),
+)
+
+AC22_SETTING_SENSORS: tuple[SungrowSensorEntityDescription, ...] = (
+    _d(
+        "ac22_charging_current_setpoint",
+        "Charging current setpoint",
+        "current",
+        diagnostic=True,
+    ),
+    _d(
+        "ac22_start_mode",
+        "Start mode",
+        "enum",
+        diagnostic=True,
+        icon="mdi:ev-station",
+    ),
+    _d(
+        "ac22_start_on_plug_in",
+        "Start charging on plug-in state",
+        "enum",
+        enabled=False,
+        diagnostic=True,
+    ),
+)
+
 SENSOR_DESCRIPTIONS: tuple[SungrowSensorEntityDescription, ...] = (
-    INVERTER_SENSORS + INVERTER_SETTING_SENSORS + IHM_SENSORS + IHM_SETTING_SENSORS
+    INVERTER_SENSORS
+    + INVERTER_SETTING_SENSORS
+    + IHM_SENSORS
+    + IHM_SETTING_SENSORS
+    + AC22_SENSORS
+    + AC22_SETTING_SENSORS
 )
 
 #: Inverter registers that depend on a smart meter wired directly to the

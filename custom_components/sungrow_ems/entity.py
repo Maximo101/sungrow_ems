@@ -11,7 +11,12 @@ from homeassistant.helpers.entity import Entity
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 from homeassistant.util import slugify
 
-from .const import ENTITY_ID_PREFIX_IHM, ENTITY_ID_PREFIX_INVERTER, UNIQUE_ID_SUFFIX
+from .const import (
+    ENTITY_ID_PREFIX_AC22,
+    ENTITY_ID_PREFIX_IHM,
+    ENTITY_ID_PREFIX_INVERTER,
+    UNIQUE_ID_SUFFIX,
+)
 from .coordinator import SungrowEmsCoordinator, SungrowEmsData
 from .registers import Device
 
@@ -35,7 +40,12 @@ def default_entity_id(entity: Entity, device: Device, name: str) -> str:
         domain = Platform.SELECT
     else:
         domain = Platform.SENSOR
-    prefix = ENTITY_ID_PREFIX_IHM if device is Device.IHM else ENTITY_ID_PREFIX_INVERTER
+    if device is Device.IHM:
+        prefix = ENTITY_ID_PREFIX_IHM
+    elif device is Device.AC22:
+        prefix = ENTITY_ID_PREFIX_AC22
+    else:
+        prefix = ENTITY_ID_PREFIX_INVERTER
     return f"{domain}.{prefix}_{slugify(name)}"
 
 

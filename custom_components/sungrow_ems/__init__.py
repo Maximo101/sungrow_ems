@@ -42,13 +42,19 @@ from homeassistant.helpers.typing import ConfigType
 import voluptuous as vol
 
 from .const import (
+    AC22_REQUEST_INTERVAL,
     ATTR_CONFIG_ENTRY_ID,
     ATTR_METHOD,
     ATTR_PERCENT,
     ATTR_POWER_KW,
     ATTR_TARGET_SOC,
     ATTR_TIMEOUT_MINUTES,
+    CONF_AC22_DEVICE_ID,
+    CONF_AC22_ENABLED,
+    CONF_AC22_HOST,
+    CONF_AC22_PORT,
     CONF_AC22_UNIT,
+    CONF_AC22_USE_TLS,
     CONF_CONTROL_ALLOW_UNVERIFIED,
     CONF_CONTROL_ENABLED,
     CONF_DISCHARGE_EFFICIENCY,
@@ -71,7 +77,11 @@ from .const import (
     CONF_RETRIES,
     CONF_TIMEOUT,
     DATA_THREE_PHASE_ENABLED,
+    DEFAULT_AC22_DEVICE_ID,
+    DEFAULT_AC22_PORT,
+    DEFAULT_AC22_SCAN_INTERVAL,
     DEFAULT_AC22_UNIT,
+    DEFAULT_AC22_USE_TLS,
     DEFAULT_FAILURE_THRESHOLD,
     DEFAULT_FORCE_CHARGE_TIMEOUT,
     DEFAULT_IHM_DEVICE_ID,
@@ -196,6 +206,7 @@ def _build_hub(
     port: int,
     device_id: int,
     min_request_interval: float,
+    use_tls: bool = False,
 ) -> SungrowModbusHub:
     return SungrowModbusHub(
         host=host,
@@ -208,6 +219,7 @@ def _build_hub(
         reconnect_backoff_max=RECONNECT_BACKOFF_MAX,
         unsupported_retry=UNSUPPORTED_RETRY_SECONDS,
         plan_reset=PLAN_RESET_SECONDS,
+        use_tls=use_tls,
     )
 
 
@@ -449,6 +461,31 @@ async def async_setup_entry(hass: HomeAssistant, entry: SungrowEmsConfigEntry) -
             failure_threshold=failure_threshold,
         )
 
+    ac22: SungrowEmsCoordinator | None = None
+    if data.get(CONF_AC22_ENABLED) and data.get(CONF_AC22_HOST):
+        ac22_hub = _build_hub(
+            entry,
+            name="ac22",
+            host=data[CONF_AC22_HOST],
+            port=data.get(CONF_AC22_PORT, DEFAULT_AC22_PORT),
+            device_id=data.get(CONF_AC22_DEVICE_ID, DEFAULT_AC22_DEVICE_ID),
+            min_request_interval=AC22_REQUEST_INTERVAL,
+            use_tls=bool(data.get(CONF_AC22_USE_TLS, DEFAULT_AC22_USE_TLS)),
+        )
+        hubs.append(ac22_hub)
+        ac22 = SungrowEmsCoordinator(
+            hass,
+            entry,
+            ac22_hub,
+            device=Device.AC22,
+            scan_interval=float(
+                get_option(
+                    entry, CONF_INVERTER_SCAN_INTERVAL, DEFAULT_AC22_SCAN_INTERVAL
+                )
+            ),
+            failure_threshold=failure_threshold,
+        )
+
     if ihm is None:
         # Only the inverter is configured: without it nothing can be shown.
         # Raises ConfigEntryNotReady (Home Assistant retries with backoff).
@@ -480,7 +517,18 @@ async def async_setup_entry(hass: HomeAssistant, entry: SungrowEmsConfigEntry) -
                 ihm.last_exception,
             )
 
-    runtime = SungrowEmsRuntimeData(inverter=inverter, ihm=ihm, hubs=hubs)
+    if ac22 is not None:
+        await ac22.async_refresh()
+        if not ac22.last_update_success:
+            _LOGGER.warning(
+                "AC22E-01 EV charger at %s:%s did not answer during setup; "
+                "its entities stay unavailable until it does (%s)",
+                data.get(CONF_AC22_HOST),
+                data.get(CONF_AC22_PORT, DEFAULT_AC22_PORT),
+                ac22.last_exception,
+            )
+
+    runtime = SungrowEmsRuntimeData(inverter=inverter, ihm=ihm, ac22=ac22, hubs=hubs)
     runtime.derived = DerivedEngine(hass, entry, inverter, ihm)
     entry.runtime_data = runtime
     entry.async_on_unload(runtime.derived.async_start())

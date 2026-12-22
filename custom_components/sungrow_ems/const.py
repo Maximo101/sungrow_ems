@@ -20,15 +20,18 @@ UNIQUE_ID_SUFFIX: Final = "_ems"
 #: "SH10RS Daily PV generation" and "iHM Battery SoC".
 DEVICE_NAME_INVERTER: Final = "Inverter"
 DEVICE_NAME_IHM: Final = "iHM"
+DEVICE_NAME_AC22: Final = "AC22E-01"
 
 #: Entity ID prefix per device. Entity IDs are set from these rather than
 #: derived from the device name, so they stay
-#: ``sensor.sungrow_ems_inverter_*`` / ``sensor.sungrow_ems_ihomemanager_*``
+#: ``sensor.sungrow_ems_inverter_*`` / ``sensor.sungrow_ems_ihomemanager_*`` /
+#: ``sensor.sungrow_ems_ev_charger_*``
 #: (as in every earlier version) whatever the devices are called and
 #: whichever area they are in. Existing installs keep the entity IDs stored
 #: in the entity registry in any case.
 ENTITY_ID_PREFIX_INVERTER: Final = "sungrow_ems_inverter"
 ENTITY_ID_PREFIX_IHM: Final = "sungrow_ems_ihomemanager"
+ENTITY_ID_PREFIX_AC22: Final = "sungrow_ems_ev_charger"
 
 #: Platforms set up by __init__.py. NUMBER and SELECT only create entities
 #: when "Enable control" is on in the options; otherwise they add nothing and
@@ -52,6 +55,12 @@ CONF_IHM_HOST: Final = "ihm_host"
 CONF_IHM_PORT: Final = "ihm_port"
 CONF_IHM_DEVICE_ID: Final = "ihm_device_id"
 
+CONF_AC22_ENABLED: Final = "ac22_enabled"
+CONF_AC22_HOST: Final = "ac22_host"
+CONF_AC22_PORT: Final = "ac22_port"
+CONF_AC22_DEVICE_ID: Final = "ac22_device_id"
+CONF_AC22_USE_TLS: Final = "ac22_use_tls"
+
 DEFAULT_INVERTER_PORT: Final = 502
 DEFAULT_INVERTER_DEVICE_ID: Final = 1
 
@@ -60,6 +69,14 @@ DEFAULT_INVERTER_DEVICE_ID: Final = 1
 DEFAULT_IHM_PORT: Final = 503
 #: [IHM] 1: "The iHM Communication Address is 247" (not changeable).
 DEFAULT_IHM_DEVICE_ID: Final = 247
+
+#: Sungrow AC22E-01 EV charger defaults to Modbus TCP over TLS 1.2 on port 516
+#: (self-signed certificate, standard MBAP framing, unit ID 248).
+DEFAULT_AC22_PORT: Final = 516
+DEFAULT_AC22_DEVICE_ID: Final = 248
+DEFAULT_AC22_USE_TLS: Final = True
+DEFAULT_AC22_SCAN_INTERVAL: Final = 10
+AC22_REQUEST_INTERVAL: Final = 0.2
 
 # ---------------------------------------------------------------------------
 # Options flow

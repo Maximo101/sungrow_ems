@@ -12,6 +12,11 @@
           "ihm_host": "iHomeManager host",
           "ihm_port": "iHomeManager port",
           "ihm_device_id": "iHomeManager unit ID",
+          "ac22_enabled": "Use EV charger (AC22E-01)",
+          "ac22_host": "EV charger host",
+          "ac22_port": "EV charger port",
+          "ac22_device_id": "EV charger unit ID",
+          "ac22_use_tls": "Use TLS for EV charger",
           "pvoutput_enabled": "Enable PVOutput"
         },
         "data_description": {
@@ -22,6 +27,11 @@
           "ihm_host": "IP address or hostname of the iHomeManager. Required when the iHomeManager is enabled.",
           "ihm_port": "The iHM listens on 502, 503 and 504 and allows ONE connection per port. Default 503. Use 504 while another integration still holds 503.",
           "ihm_device_id": "Fixed at 247 by the iHM protocol. Only change this if Sungrow support tells you to.",
+          "ac22_enabled": "Optionally poll a Sungrow AC22E-01 EV charger directly for native charging energy, session energy, car-connected status and limits.",
+          "ac22_host": "IP address or hostname of the AC22E-01 EV charger. Required when the EV charger is enabled.",
+          "ac22_port": "Modbus/TLS port of the AC22E-01. Default 516.",
+          "ac22_device_id": "Modbus unit ID of the AC22E-01. Default 248.",
+          "ac22_use_tls": "AC22E-01 uses Modbus TCP over TLS 1.2 on port 516 (on by default).",
           "pvoutput_enabled": "Also upload solar and consumption data to PVOutput.org. Off by default; you can change this later in the options."
         }
       },
@@ -35,7 +45,12 @@
           "ihm_enabled": "Use iHomeManager",
           "ihm_host": "iHomeManager host",
           "ihm_port": "iHomeManager port",
-          "ihm_device_id": "iHomeManager unit ID"
+          "ihm_device_id": "iHomeManager unit ID",
+          "ac22_enabled": "Use EV charger (AC22E-01)",
+          "ac22_host": "EV charger host",
+          "ac22_port": "EV charger port",
+          "ac22_device_id": "EV charger unit ID",
+          "ac22_use_tls": "Use TLS for EV charger"
         },
         "data_description": {
           "inverter_host": "IP address or hostname of the inverter's WiNet-S / LAN Modbus TCP interface.",
@@ -44,7 +59,12 @@
           "ihm_enabled": "Poll the iHomeManager for grid, load, battery totals and the EV charger.",
           "ihm_host": "IP address or hostname of the iHomeManager. Required when the iHomeManager is enabled.",
           "ihm_port": "The iHM listens on 502, 503 and 504 and allows ONE connection per port. Default 503. Use 504 while another integration still holds 503.",
-          "ihm_device_id": "Fixed at 247 by the iHM protocol. Only change this if Sungrow support tells you to."
+          "ihm_device_id": "Fixed at 247 by the iHM protocol. Only change this if Sungrow support tells you to.",
+          "ac22_enabled": "Optionally poll a Sungrow AC22E-01 EV charger directly for native charging energy, session energy, car-connected status and limits.",
+          "ac22_host": "IP address or hostname of the AC22E-01 EV charger. Required when the EV charger is enabled.",
+          "ac22_port": "Modbus/TLS port of the AC22E-01. Default 516.",
+          "ac22_device_id": "Modbus unit ID of the AC22E-01. Default 248.",
+          "ac22_use_tls": "AC22E-01 uses Modbus TCP over TLS 1.2 on port 516 (on by default)."
         }
       },
       "reconfigure_replaced": {
@@ -141,6 +161,8 @@
       "ihm_host_required": "Enter the iHomeManager host, or turn off \"Use iHomeManager\".",
       "ihm_cannot_connect": "Could not connect to the iHomeManager. It allows one connection per port: try port 504 while another integration uses 503.",
       "not_ihm": "The device on that port is not an iHomeManager (device type code is not 0x072A).",
+      "ac22_host_required": "Enter the EV charger host, or turn off \"Use EV charger (AC22E-01)\".",
+      "ac22_cannot_connect": "Could not connect to the AC22E-01 EV charger. Check the host, port (516), unit ID (248) and TLS setting.",
       "unknown": "Unexpected error. Check the Home Assistant log.",
       "invalid_auth": "PVOutput rejected the API key or system ID (HTTP 401/403). Check both and that the key has write access.",
       "pvoutput_rate_limited": "PVOutput's hourly request limit has been reached. Try again later.",

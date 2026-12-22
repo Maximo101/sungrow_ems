@@ -869,21 +869,33 @@ class BatteryPlanner:
 
     # -- live inputs ---------------------------------------------------------
 
+    def _ev_power_w(self) -> float:
+        """Live EV charger power (W), preferring direct AC22E-01 then iHM."""
+        ac22 = self.runtime.ac22
+        if ac22 is not None and ac22.data is not None:
+            ac22_w = ac22.data.get_float("ac22_charging_power")
+            if ac22_w is not None and ac22_w > 0:
+                return ac22_w
+        ihm = self.runtime.ihm
+        if ihm is not None and ihm.data is not None:
+            ihm_w = ihm.data.get_float("ihm_ev_charger_power")
+            if ihm_w is not None and ihm_w > 0:
+                return ihm_w
+        return 0.0
+
     def _house_load_kw(self) -> float | None:
         """Instantaneous household load in kW, excluding EV charger power."""
+        ev_kw = self._ev_power_w() / 1000.0
         ihm = self.runtime.ihm
         if ihm is not None and ihm.data is not None:
             load_kw = ihm.data.get_float("ihm_total_load_power")
             if load_kw is not None:
-                ev_w = ihm.data.get_float("ihm_ev_charger_power")
-                if ev_w is not None and ev_w > 0:
-                    return max(0.0, load_kw - ev_w / 1000.0)
-                return max(0.0, load_kw)
+                return max(0.0, load_kw - ev_kw)
         inv = self.runtime.inverter.data
         if inv is not None:
             load_w = inv.get_float("mb_load_power")
             if load_w is not None:
-                return max(0.0, load_w / 1000.0)
+                return max(0.0, load_w / 1000.0 - ev_kw)
         return None
 
     def _battery_inputs(

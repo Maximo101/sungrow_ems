@@ -38,8 +38,8 @@ def _reg(dtype: DataType, **kw: object) -> Register:
 
 def test_map_is_consistent() -> None:
     validate_map()
-    assert len(ALL_REGISTERS) == 181
-    assert len(BLOCKS) == 24
+    assert len(ALL_REGISTERS) == 206
+    assert len(BLOCKS) == 28
     assert len(REGISTERS_BY_KEY) == len(ALL_REGISTERS)
 
 

@@ -22,6 +22,7 @@ from custom_components.sungrow_ems.const import (
     DOMAIN,
 )
 from custom_components.sungrow_ems.registers import (
+    AC22_DEVICE_TYPE_CODE,
     IHM_DEVICE_TYPE_CODE,
     REGISTERS_BY_KEY,
     DataType,
@@ -30,6 +31,7 @@ from custom_components.sungrow_ems.registers import (
 SERIAL = "TEST0000001"
 INVERTER_PORT = 502
 IHM_PORT = 503
+AC22_PORT = 516
 
 ENTRY_DATA: dict[str, Any] = {
     CONF_INVERTER_HOST: "inverter.test",
@@ -203,18 +205,52 @@ def ihm() -> FakeDevice:
     return dev
 
 
+@pytest.fixture
+def ac22() -> FakeDevice:
+    dev = FakeDevice()
+    dev.set("ac22_device_type_code", AC22_DEVICE_TYPE_CODE)
+    dev.set("ac22_phase_mode", 3)
+    dev.set("ac22_firmware_version", "LE-01.1E1.001.101.50")
+    dev.set("ac22_rated_voltage", 230)
+    dev.set("ac22_max_charging_current", 320)
+    dev.set("ac22_offline_charging_current", 60)
+    dev.set("ac22_charger_enabled", 1)
+    dev.set("ac22_min_charging_power", 4140)
+    dev.set("ac22_max_charging_power", 22080)
+    dev.set("ac22_total_charged_energy", 185372)  # 185.372 kWh
+    dev.set("ac22_charging_power", 0)
+    dev.set("ac22_session_energy", 414)  # 0.414 kWh
+    dev.set("ac22_control_pilot_voltage", 887)  # 8.87 V
+    dev.set("ac22_car_connected", 1)
+    dev.set("ac22_charging_status", 6)  # Charging completed
+    dev.set("ac22_offered_charging_current", 161)  # 16.1 A
+    dev.set("ac22_charging_current_setpoint", 0)
+    dev.set("ac22_start_mode", 1)  # Start with EMS
+    dev.set("ac22_start_on_plug_in", 1)
+    return dev
+
+
 @pytest.fixture(autouse=True)
-def fake_modbus(inverter: FakeDevice, ihm: FakeDevice) -> Iterator[None]:
+def fake_modbus(
+    inverter: FakeDevice, ihm: FakeDevice, ac22: FakeDevice
+) -> Iterator[None]:
     """Route every hub to the in-memory devices; never touch the network."""
-    FakeClient.devices = {INVERTER_PORT: inverter, IHM_PORT: ihm}
+    FakeClient.devices = {
+        INVERTER_PORT: inverter,
+        IHM_PORT: ihm,
+        AC22_PORT: ac22,
+    }
     with (
         patch("custom_components.sungrow_ems.modbus.AsyncModbusTcpClient", FakeClient),
+        patch("custom_components.sungrow_ems.modbus.AsyncModbusTlsClient", FakeClient),
         # The iHM's 1 s pacing would make every HA test take seconds.
         patch("custom_components.sungrow_ems.MIN_IHM_REQUEST_INTERVAL", 0.0),
         patch("custom_components.sungrow_ems.DEFAULT_IHM_REQUEST_INTERVAL", 0.0),
+        patch("custom_components.sungrow_ems.AC22_REQUEST_INTERVAL", 0.0),
         patch(
             "custom_components.sungrow_ems.config_flow.MIN_IHM_REQUEST_INTERVAL", 0.0
         ),
+        patch("custom_components.sungrow_ems.config_flow.AC22_REQUEST_INTERVAL", 0.0),
     ):
         yield
 

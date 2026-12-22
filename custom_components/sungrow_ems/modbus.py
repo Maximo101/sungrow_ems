@@ -41,12 +41,13 @@ from collections.abc import Iterable, Mapping, Sequence
 import contextlib
 from dataclasses import asdict, dataclass, field
 import logging
+import ssl
 import time
 from types import MappingProxyType
 from typing import Any, Final
 
 import pymodbus
-from pymodbus.client import AsyncModbusTcpClient
+from pymodbus.client import AsyncModbusTcpClient, AsyncModbusTlsClient
 from pymodbus.exceptions import ConnectionException, ModbusException, ModbusIOException
 
 from .registers import (
@@ -262,6 +263,7 @@ class SungrowModbusHub:
         reconnect_backoff_max: float = 60.0,
         unsupported_retry: float = 3600.0,
         plan_reset: float = 6 * 3600.0,
+        use_tls: bool = False,
     ) -> None:
         if not host:
             raise ValueError("host is required")
@@ -275,9 +277,10 @@ class SungrowModbusHub:
         self._backoff_max = max(1.0, float(reconnect_backoff_max))
         self._unsupported_retry = float(unsupported_retry)
         self._plan_reset = float(plan_reset)
+        self._use_tls = bool(use_tls)
 
         self._lock = asyncio.Lock()
-        self._client: AsyncModbusTcpClient | None = None
+        self._client: AsyncModbusTcpClient | AsyncModbusTlsClient | None = None
         self._closed = False
 
         self._last_io_end = 0.0
@@ -315,6 +318,10 @@ class SungrowModbusHub:
     @property
     def name(self) -> str:
         return self._name
+
+    @property
+    def use_tls(self) -> bool:
+        return self._use_tls
 
     @property
     def connected(self) -> bool:
@@ -817,7 +824,7 @@ class SungrowModbusHub:
 
     async def _ensure_connected(
         self, *, ignore_backoff: bool = False
-    ) -> AsyncModbusTcpClient:
+    ) -> AsyncModbusTcpClient | AsyncModbusTlsClient:
         """Return a connected client, connecting if needed. Lock must be held."""
         if self._closed:
             raise SungrowConnectionError(f"{self._name}: hub is closed")
@@ -836,14 +843,29 @@ class SungrowModbusHub:
             )
 
         self._drop_client()
-        client = AsyncModbusTcpClient(
-            self._host,
-            port=self._port,
-            timeout=self._timeout,
-            retries=0,  # retries are handled here, under the lock
-            reconnect_delay=0,  # no background reconnect (iHM: 1 socket per port)
-            name=f"sungrow_ems:{self._name}",
-        )
+        client: AsyncModbusTcpClient | AsyncModbusTlsClient
+        if self._use_tls:
+            sslctx = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+            sslctx.check_hostname = False
+            sslctx.verify_mode = ssl.CERT_NONE
+            client = AsyncModbusTlsClient(
+                self._host,
+                port=self._port,
+                sslctx=sslctx,
+                timeout=self._timeout,
+                retries=0,  # retries are handled here, under the lock
+                reconnect_delay=0,  # no background reconnect
+                name=f"sungrow_ems:{self._name}",
+            )
+        else:
+            client = AsyncModbusTcpClient(
+                self._host,
+                port=self._port,
+                timeout=self._timeout,
+                retries=0,  # retries are handled here, under the lock
+                reconnect_delay=0,  # no background reconnect (iHM: 1 socket per port)
+                name=f"sungrow_ems:{self._name}",
+            )
         reason = "connect() returned False"
         connected = False
         try:

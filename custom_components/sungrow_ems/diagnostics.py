@@ -10,6 +10,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers.device_registry import DeviceEntry
 
 from .const import (
+    CONF_AC22_HOST,
     CONF_IHM_HOST,
     CONF_INVERTER_HOST,
     CONF_PLANNER_FORECAST_TODAY,
@@ -24,6 +25,7 @@ from .registers import Device
 TO_REDACT = {
     CONF_INVERTER_HOST,
     CONF_IHM_HOST,
+    CONF_AC22_HOST,
     "host",
     "unique_id",
     "mb_serial_number",
@@ -264,7 +266,16 @@ async def async_get_device_diagnostics(
         domain == DOMAIN and ident.endswith("_ihm")
         for domain, ident in device.identifiers
     )
-    target = Device.IHM if is_ihm else Device.INVERTER
+    is_ac22 = any(
+        domain == DOMAIN and ident.endswith("_ac22")
+        for domain, ident in device.identifiers
+    )
+    if is_ac22:
+        target = Device.AC22
+    elif is_ihm:
+        target = Device.IHM
+    else:
+        target = Device.INVERTER
     coordinator = runtime.coordinator_for(target)
 
     model = device.model
@@ -291,7 +302,9 @@ async def async_get_device_diagnostics(
         "coordinator": _coordinator_payload(coordinator) if coordinator else None,
         "plausibility": compute_plausibility_checks(inv_values, ihm_values),
     }
-    if target is Device.IHM:
+    if target is Device.AC22:
+        pass
+    elif target is Device.IHM:
         payload["free_energy"] = (
             runtime.free_energy.diagnostics() if runtime.free_energy else None
         )

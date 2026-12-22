@@ -44,6 +44,7 @@ from homeassistant.util import dt as dt_util
 
 from .const import (
     DEFAULT_FAILURE_THRESHOLD,
+    DEVICE_NAME_AC22,
     DEVICE_NAME_IHM,
     DEVICE_NAME_INVERTER,
     DOMAIN,
@@ -52,6 +53,7 @@ from .const import (
 from .modbus import ReadResult, SungrowModbusError, SungrowModbusHub
 from .profiles import ModelProfile, profile_for
 from .registers import (
+    AC22_DEVICE_TYPE_CODE,
     IHM_DEVICE_TYPE_CODE,
     REGISTERS_BY_KEY,
     Block,
@@ -86,6 +88,10 @@ _IDENTITY_KEYS: dict[Device, tuple[str, ...]] = {
         "ihm_protocol_version",
         "ihm_device_type_code",
     ),
+    Device.AC22: (
+        "ac22_device_type_code",
+        "ac22_firmware_version",
+    ),
 }
 
 #: Lifetime monotonic energy counters (``SensorStateClass.TOTAL_INCREASING``).
@@ -106,6 +112,7 @@ LIFETIME_COUNTER_KEYS: frozenset[str] = frozenset(
         "mb_total_export_energy",
         "ihm_grid_import_energy",
         "ihm_grid_export_energy",
+        "ac22_total_charged_energy",
     }
 )
 
@@ -284,6 +291,18 @@ class SungrowEmsCoordinator(DataUpdateCoordinator[SungrowEmsData]):
                 sw_version=_as_str(values.get("mb_inverter_firmware"))
                 or _as_str(values.get("mb_arm_version")),
                 hw_version=_as_str(values.get("mb_dsp_version")),
+            )
+        if self.device is Device.AC22:
+            code = self._raw.get("ac22_device_type_code")
+            return DeviceInfo(
+                identifiers={self.device_identifier},
+                name=DEVICE_NAME_AC22,
+                manufacturer=MANUFACTURER,
+                model=self._model_line("AC22E-01"),
+                model_id=f"0x{code:04X}"
+                if code is not None
+                else f"0x{AC22_DEVICE_TYPE_CODE:04X}",
+                sw_version=_as_str(values.get("ac22_firmware_version")),
             )
         code = self._raw.get("ihm_device_type_code")
         return DeviceInfo(
@@ -660,6 +679,7 @@ class SungrowEmsRuntimeData:
 
     inverter: SungrowEmsCoordinator
     ihm: SungrowEmsCoordinator | None
+    ac22: SungrowEmsCoordinator | None = None
     hubs: list[SungrowModbusHub] = field(default_factory=list)
     derived: DerivedEngine | None = None
     #: Optional free-energy window tracker (None unless enabled in options).
@@ -678,10 +698,16 @@ class SungrowEmsRuntimeData:
         out: list[SungrowEmsCoordinator] = [self.inverter]
         if self.ihm is not None:
             out.append(self.ihm)
+        if self.ac22 is not None:
+            out.append(self.ac22)
         return out
 
     def coordinator_for(self, device: Device) -> SungrowEmsCoordinator | None:
-        return self.inverter if device is Device.INVERTER else self.ihm
+        if device is Device.INVERTER:
+            return self.inverter
+        if device is Device.IHM:
+            return self.ihm
+        return self.ac22
 
 
 type SungrowEmsConfigEntry = ConfigEntry[SungrowEmsRuntimeData]

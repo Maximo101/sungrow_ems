@@ -9,7 +9,7 @@
 [![Validate](https://github.com/Maximo101/sungrow_ems/actions/workflows/validate.yml/badge.svg)](https://github.com/Maximo101/sungrow_ems/actions/workflows/validate.yml)
 ![Read-only by default](https://img.shields.io/badge/Modbus-read--only%20by%20default-blue)
 
-A **100 % local** Home Assistant integration for Sungrow hybrid inverters and the Sungrow **iHomeManager** (iHM), over Modbus TCP. It gives you fast telemetry and ready-made energy tracking, plus a small set of opt-in controls, with no iSolarCloud account, no cloud polling, no YAML and built-in dashboard cards.
+A **100 % local** Home Assistant integration for Sungrow hybrid inverters, the Sungrow **iHomeManager** (iHM), and (optionally) the **AC22E-01** EV charger over Modbus TCP / Modbus over TLS. It gives you fast telemetry and ready-made energy tracking, plus a small set of opt-in controls, with no iSolarCloud account, no cloud polling, no YAML and built-in dashboard cards.
 
 <p align="center">
   <img src="https://raw.githubusercontent.com/Maximo101/sungrow_ems/main/docs/card3.png" alt="Sungrow EMS Live Power Flow, Energy Distribution and Energy Breakdown cards">
@@ -20,9 +20,9 @@ A **100 % local** Home Assistant integration for Sungrow hybrid inverters and th
 
 ## What's new - Latest
 
+- **v0.2.7 — Optional AC22E-01 EV charger device, LTS spike protection & diagnostics hardening:** adds opt-in direct Modbus TCP over TLS 1.2 support (port `516`, unit `248`) for Sungrow **AC22E-01** EV chargers as a dedicated device (`25` register sensors including native lifetime & session energy, `4` binary sensors including *Car connected* and *Charging*, per-device diagnostics, and automatic preference in the built-in cards); adds a monotonic drop-to-zero guard for lifetime `TOTAL_INCREASING` energy counters to prevent WiNet-S2 reconnect LTS spikes; adds SoH-adjusted battery usable energy, derived per-MPPT / per-phase AC power and inverter conversion loss sensors, passive plausibility self-checks in diagnostics, persisted 24-hour EEPROM write budgets, optional skip/auto-reset toggle on the *Peak FiT surplus export* blueprint, and Home Assistant 2026.12+ fixes.
 - **v0.2.6 — Guarded forced discharge, 10 built-in cards & SH20T polish:** adds opt-in guarded forced discharge (`sungrow_ems.force_discharge_start` / `force_discharge_cancel`, `0xBB`) with the *Peak FiT surplus export* blueprint and Controls/Actions guide; adds two new built-in cards (*Energy Distribution* and *Free Energy Window*) plus upgrades across *Live Power Flow*, *Overnight Planner* (optional expected export credit & projected daily charge tiles), *Daily Overview*, *Self Sufficiency* (free-energy slice), *Energy Bar Chart* (Year view & EV series) and *Electricity Cost*; adds the *Total EV charge energy* sensor; adds a ±5-minute midnight clock-skew failsafe for planner solar calibration and daily energy balances; and includes three-phase SH20T fixes.
 - **v0.2.5 — Marketplace Official release:** official Home Assistant Marketplace / HACS readiness release with HACS & Hassfest CI validation, Marketplace `energy` category, compliant brand assets, sensor/blueprint/diagnostics fixes, and synced documentation.
-- **v0.2.4 — Optional battery & overnight load planner + Overnight Planner card:** learns hourly house load (excluding EV charging), optionally integrates external solar forecast entities (such as Solcast PV Forecast) with local self-calibration, and exposes *Predicted overnight load*, *Required overnight SoC*, *Exportable battery surplus*, *Exportable surplus SoC* and *Estimated sunrise SoC* plus the built-in *Overnight Planner* card.
 
 Full release history is in the [CHANGELOG](CHANGELOG.md).
 

@@ -54,6 +54,7 @@ class Device(StrEnum):
 
     INVERTER = "inverter"
     IHM = "ihm"
+    AC22 = "ac22"
 
 
 class Table(StrEnum):
@@ -422,6 +423,35 @@ FORCED_CHARGE_DAYS: Final[Mapping[int, str]] = MappingProxyType(
     {0: "Weekdays", 1: "Every day"}
 )
 
+#: Sungrow AC22E-01 EV charger (Modbus/TLS port 516, unit 248).
+AC22_DEVICE_TYPE_CODE: Final = 0x3F80
+AC22_DEVICE_TYPES: Final[Mapping[int, str]] = MappingProxyType(
+    {AC22_DEVICE_TYPE_CODE: "AC22E-01"}
+)
+AC22_PHASE_MODES: Final[Mapping[int, str]] = MappingProxyType(
+    {1: "Single phase", 3: "Three phase"}
+)
+AC22_CHARGER_STATUS: Final[Mapping[int, str]] = MappingProxyType(
+    {
+        1: "Idle",
+        2: "Standby",
+        3: "Charging",
+        4: "Paused by charger",
+        5: "Paused by vehicle",
+        6: "Charging completed",
+        7: "Reserved",
+        8: "Unavailable",
+        9: "Fault",
+    }
+)
+AC22_START_MODES: Final[Mapping[int, str]] = MappingProxyType(
+    {0: "Stopped", 1: "Start with EMS", 2: "Start by swiping"}
+)
+AC22_ON_OFF: Final[Mapping[int, str]] = MappingProxyType({0: "Off", 1: "On"})
+AC22_PLUG_STATES: Final[Mapping[int, str]] = MappingProxyType(
+    {0: "Disconnected", 1: "Connected"}
+)
+
 
 def _bits(
     labels: Mapping[int, str], ranges: Iterable[tuple[int, int, str]] = ()
@@ -746,6 +776,7 @@ def format_ihm_protocol_version(value: int | None) -> str | None:
 
 _I = Device.INVERTER
 _H = Device.IHM
+_E = Device.AC22
 _IN = Table.INPUT
 _HO = Table.HOLDING
 U16, S16, U32, S32, UTF8 = (
@@ -754,6 +785,11 @@ U16, S16, U32, S32, UTF8 = (
     DataType.U32,
     DataType.S32,
     DataType.UTF8,
+)
+
+_AC22_NOTE = (
+    "Sungrow AC22E-01 Modbus/TLS (port 516, unit 248); not in [INV]/[IHM] PDFs, "
+    "verified on live AC22E-01 hardware."
 )
 
 
@@ -771,6 +807,18 @@ def _ihm(key: str, address: int, dtype: DataType, **kw: object) -> Register:
 
 def _ihm_hold(key: str, address: int, dtype: DataType, **kw: object) -> Register:
     return Register(key=key, device=_H, table=_HO, address=address, dtype=dtype, **kw)  # type: ignore[arg-type]
+
+
+def _ac22(key: str, address: int, dtype: DataType, **kw: object) -> Register:
+    kw.setdefault("verified", False)
+    kw.setdefault("note", _AC22_NOTE)
+    return Register(key=key, device=_E, table=_IN, address=address, dtype=dtype, **kw)  # type: ignore[arg-type]
+
+
+def _ac22_hold(key: str, address: int, dtype: DataType, **kw: object) -> Register:
+    kw.setdefault("verified", False)
+    kw.setdefault("note", _AC22_NOTE)
+    return Register(key=key, device=_E, table=_HO, address=address, dtype=dtype, **kw)  # type: ignore[arg-type]
 
 
 _FREQ = {"valid_min": 40.0, "valid_max": 70.0}
@@ -1201,11 +1249,62 @@ IHM_HOLDING_REGISTERS: Final[tuple[Register, ...]] = (
     ),
 )
 
+AC22_INPUT_REGISTERS: Final[tuple[Register, ...]] = (
+    # Identity / capability (1-based; wire = address - 1)
+    _ac22("ac22_device_type_code", 21224, U16, options=AC22_DEVICE_TYPES),
+    _ac22("ac22_phase_mode", 21225, U16, options=AC22_PHASE_MODES),
+    _ac22("ac22_firmware_version", 21226, UTF8, length=10),
+    # Configuration / limits
+    _ac22("ac22_rated_voltage", 21262, U16, unit="V"),
+    _ac22("ac22_max_charging_current", 21263, U16, scale=0.1, unit="A"),
+    _ac22("ac22_offline_charging_current", 21264, U16, scale=0.1, unit="A"),
+    _ac22("ac22_charger_enabled", 21268, U16, options=AC22_ON_OFF),
+    _ac22("ac22_min_charging_power", 21272, U16, unit="W"),
+    _ac22("ac22_max_charging_power", 21273, U16, unit="W"),
+    # Real-time telemetry
+    _ac22(
+        "ac22_total_charged_energy",
+        21300,
+        U32,
+        scale=0.001,
+        unit="kWh",
+        **_LIFETIME,
+    ),
+    _ac22("ac22_phase_a_voltage", 21302, U16, scale=0.1, unit="V"),
+    _ac22("ac22_phase_a_current", 21303, U16, scale=0.1, unit="A"),
+    _ac22("ac22_phase_b_voltage", 21304, U16, scale=0.1, unit="V"),
+    _ac22("ac22_phase_b_current", 21305, U16, scale=0.1, unit="A"),
+    _ac22("ac22_phase_c_voltage", 21306, U16, scale=0.1, unit="V"),
+    _ac22("ac22_phase_c_current", 21307, U16, scale=0.1, unit="A"),
+    _ac22("ac22_charging_power", 21308, U32, unit="W", valid_max=50_000.0),
+    _ac22("ac22_session_energy", 21310, U32, scale=0.001, unit="kWh", **_LIFETIME),
+    _ac22(
+        "ac22_control_pilot_voltage",
+        21312,
+        U16,
+        scale=0.01,
+        unit="V",
+        valid_min=0.0,
+        valid_max=20.0,
+    ),
+    _ac22("ac22_car_connected", 21314, U16, options=AC22_PLUG_STATES),
+    _ac22("ac22_charging_status", 21317, U16, options=AC22_CHARGER_STATUS),
+    _ac22("ac22_offered_charging_current", 21322, U16, scale=0.1, unit="A"),
+)
+
+AC22_HOLDING_REGISTERS: Final[tuple[Register, ...]] = (
+    _ac22_hold("ac22_charging_current_setpoint", 21203, U16, scale=0.1, unit="A"),
+    _ac22_hold("ac22_start_mode", 21211, U16, options=AC22_START_MODES),
+    _ac22_hold("ac22_start_on_plug_in", 21212, U16, options=AC22_ON_OFF),
+)
+
 ALL_REGISTERS: Final[tuple[Register, ...]] = (
     INVERTER_INPUT_REGISTERS
     + INVERTER_HOLDING_REGISTERS
     + IHM_INPUT_REGISTERS
     + IHM_HOLDING_REGISTERS
+    + AC22_INPUT_REGISTERS
+    + AC22_HOLDING_REGISTERS
 )
 
 REGISTERS_BY_KEY: Final[Mapping[str, Register]] = MappingProxyType(
@@ -1258,6 +1357,11 @@ _BLOCK_SPECS: Final[tuple[tuple[str, Device, Table, int, int, int | None], ...]]
     # iHM, FC03 (settings readback). Slow: each iHM request costs >= 1 s of
     # pacing and these values only change when someone changes a setting.
     ("ihm_settings", _H, _HO, 8024, 8052, _SLOW),
+    # AC22E-01 EV charger, FC04 / FC03 (Modbus/TLS port 516, unit 248)
+    ("ac22_info", _E, _IN, 21224, 21235, _STATIC),
+    ("ac22_config", _E, _IN, 21262, 21273, _SLOW),
+    ("ac22_realtime", _E, _IN, 21300, 21322, None),
+    ("ac22_settings", _E, _HO, 21203, 21212, _SLOW),
 )
 
 

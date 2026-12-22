@@ -38,7 +38,13 @@ from homeassistant.helpers.selector import (
 import voluptuous as vol
 
 from .const import (
+    AC22_REQUEST_INTERVAL,
+    CONF_AC22_DEVICE_ID,
+    CONF_AC22_ENABLED,
+    CONF_AC22_HOST,
+    CONF_AC22_PORT,
     CONF_AC22_UNIT,
+    CONF_AC22_USE_TLS,
     CONF_BATTERY_CAPACITY,
     CONF_CONTROL_ALLOW_UNVERIFIED,
     CONF_CONTROL_ENABLED,
@@ -102,7 +108,10 @@ from .const import (
     CONF_SPIKE_MAX_JUMP,
     CONF_SPIKE_REBASELINE_COUNT,
     CONF_TIMEOUT,
+    DEFAULT_AC22_DEVICE_ID,
+    DEFAULT_AC22_PORT,
     DEFAULT_AC22_UNIT,
+    DEFAULT_AC22_USE_TLS,
     DEFAULT_BATTERY_CAPACITY_OPTION,
     DEFAULT_FAILURE_THRESHOLD,
     DEFAULT_FORCE_CHARGE_TIMEOUT,
@@ -217,6 +226,8 @@ _INT_KEYS = (
     CONF_INVERTER_DEVICE_ID,
     CONF_IHM_PORT,
     CONF_IHM_DEVICE_ID,
+    CONF_AC22_PORT,
+    CONF_AC22_DEVICE_ID,
 )
 
 
@@ -229,6 +240,7 @@ class _ProbeInfo:
     serial: str
     model: str
     ihm_found: bool
+    ac22_found: bool = False
 
 
 def _number(
@@ -247,6 +259,7 @@ def _number(
 
 def _connection_schema(defaults: Mapping[str, Any]) -> vol.Schema:
     ihm_host = defaults.get(CONF_IHM_HOST) or ""
+    ac22_host = defaults.get(CONF_AC22_HOST) or ""
     return vol.Schema(
         {
             vol.Required(
@@ -275,6 +288,24 @@ def _connection_schema(defaults: Mapping[str, Any]) -> vol.Schema:
                 CONF_IHM_DEVICE_ID,
                 default=defaults.get(CONF_IHM_DEVICE_ID, DEFAULT_IHM_DEVICE_ID),
             ): _number(1, 247),
+            vol.Required(
+                CONF_AC22_ENABLED, default=defaults.get(CONF_AC22_ENABLED, False)
+            ): BooleanSelector(),
+            vol.Optional(
+                CONF_AC22_HOST, description={"suggested_value": ac22_host}
+            ): TextSelector(),
+            vol.Required(
+                CONF_AC22_PORT,
+                default=defaults.get(CONF_AC22_PORT, DEFAULT_AC22_PORT),
+            ): _number(1, 65535),
+            vol.Required(
+                CONF_AC22_DEVICE_ID,
+                default=defaults.get(CONF_AC22_DEVICE_ID, DEFAULT_AC22_DEVICE_ID),
+            ): _number(1, 248),
+            vol.Required(
+                CONF_AC22_USE_TLS,
+                default=defaults.get(CONF_AC22_USE_TLS, DEFAULT_AC22_USE_TLS),
+            ): BooleanSelector(),
         }
     )
 
@@ -287,10 +318,18 @@ def _normalise(user_input: Mapping[str, Any]) -> dict[str, Any]:
         data[CONF_IHM_HOST] = host
     else:
         data.pop(CONF_IHM_HOST, None)
+    ac22_host = str(data.get(CONF_AC22_HOST) or "").strip()
+    if ac22_host:
+        data[CONF_AC22_HOST] = ac22_host
+    else:
+        data.pop(CONF_AC22_HOST, None)
     for key in _INT_KEYS:
         if key in data:
             data[key] = int(data[key])
     data[CONF_IHM_ENABLED] = bool(data.get(CONF_IHM_ENABLED))
+    data[CONF_AC22_ENABLED] = bool(data.get(CONF_AC22_ENABLED))
+    if CONF_AC22_USE_TLS in data:
+        data[CONF_AC22_USE_TLS] = bool(data[CONF_AC22_USE_TLS])
     data.pop(CONF_PVOUTPUT_ENABLED, None)  # an option, not connection data
     return data
 
@@ -306,6 +345,11 @@ _CONNECTION_KEYS: Final = frozenset(
         CONF_IHM_HOST,
         CONF_IHM_PORT,
         CONF_IHM_DEVICE_ID,
+        CONF_AC22_ENABLED,
+        CONF_AC22_HOST,
+        CONF_AC22_PORT,
+        CONF_AC22_DEVICE_ID,
+        CONF_AC22_USE_TLS,
     }
 )
 
@@ -414,8 +458,44 @@ async def _async_probe(
             raise _ProbeError("not_ihm")
         ihm_found = True
 
+    ac22_found = False
+    if data.get(CONF_AC22_ENABLED):
+        ac22_host = data.get(CONF_AC22_HOST)
+        if not ac22_host:
+            raise _ProbeError("ac22_host_required")
+        ac22_port = int(data.get(CONF_AC22_PORT, DEFAULT_AC22_PORT))
+        ac22_unit = int(data.get(CONF_AC22_DEVICE_ID, DEFAULT_AC22_DEVICE_ID))
+        ac22_tls = bool(data.get(CONF_AC22_USE_TLS, DEFAULT_AC22_USE_TLS))
+        existing_ac22 = _running_hub(entry, "ac22", ac22_host, ac22_port, ac22_unit)
+        if existing_ac22 is not None and existing_ac22.use_tls != ac22_tls:
+            existing_ac22 = None
+        ac22_hub = existing_ac22 or SungrowModbusHub(
+            host=ac22_host,
+            port=ac22_port,
+            device_id=ac22_unit,
+            name="ac22-probe",
+            timeout=_PROBE_TIMEOUT,
+            retries=_PROBE_RETRIES,
+            min_request_interval=AC22_REQUEST_INTERVAL,
+            use_tls=ac22_tls,
+        )
+        try:
+            await ac22_hub.async_read_registers(
+                [REGISTERS_BY_KEY["ac22_device_type_code"]]
+            )
+        except SungrowModbusError as err:
+            _LOGGER.debug("AC22 probe failed: %s", err)
+            raise _ProbeError("ac22_cannot_connect") from err
+        finally:
+            if existing_ac22 is None:
+                await ac22_hub.async_close()
+        ac22_found = True
+
     return _ProbeInfo(
-        serial=str(serial), model=model or "Hybrid inverter", ihm_found=ihm_found
+        serial=str(serial),
+        model=model or "Hybrid inverter",
+        ihm_found=ihm_found,
+        ac22_found=ac22_found,
     )
 
 

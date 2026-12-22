@@ -135,6 +135,19 @@ def _inverter_fault_attrs(data: SungrowEmsData) -> dict[str, Any]:
     return {"faults": faults, "alarms": alarms}
 
 
+def _ac22_bool(key: str) -> Callable[[SungrowEmsData], bool | None]:
+    def _fn(data: SungrowEmsData) -> bool | None:
+        code = data.raw.get(key)
+        return None if code is None else code == 1
+
+    return _fn
+
+
+def _ac22_charging(data: SungrowEmsData) -> bool | None:
+    code = data.raw.get("ac22_charging_status")
+    return None if code is None else code == 3
+
+
 BINARY_SENSORS: tuple[SungrowBinarySensorEntityDescription, ...] = (
     SungrowBinarySensorEntityDescription(
         key="off_grid",
@@ -164,6 +177,42 @@ BINARY_SENSORS: tuple[SungrowBinarySensorEntityDescription, ...] = (
         is_on_fn=_charger_fault,
         attrs_fn=_charger_attrs,
         icon="mdi:ev-station",
+    ),
+    SungrowBinarySensorEntityDescription(
+        key="ac22_car_connected_bs",
+        name="Car connected",
+        device=Device.AC22,
+        device_class=BinarySensorDeviceClass.PLUG,
+        keys=("ac22_car_connected",),
+        is_on_fn=_ac22_bool("ac22_car_connected"),
+        icon_on="mdi:ev-plug-type2",
+        icon_off="mdi:ev-plug-type2",
+    ),
+    SungrowBinarySensorEntityDescription(
+        key="ac22_charging_bs",
+        name="Charging",
+        device=Device.AC22,
+        device_class=BinarySensorDeviceClass.BATTERY_CHARGING,
+        keys=("ac22_charging_status",),
+        is_on_fn=_ac22_charging,
+    ),
+    SungrowBinarySensorEntityDescription(
+        key="ac22_charger_enabled_bs",
+        name="Charger enabled",
+        device=Device.AC22,
+        entity_category=EntityCategory.DIAGNOSTIC,
+        keys=("ac22_charger_enabled",),
+        is_on_fn=_ac22_bool("ac22_charger_enabled"),
+        icon="mdi:ev-station",
+    ),
+    SungrowBinarySensorEntityDescription(
+        key="ac22_start_on_plug_in_bs",
+        name="Start charging on plug-in",
+        device=Device.AC22,
+        entity_category=EntityCategory.DIAGNOSTIC,
+        keys=("ac22_start_on_plug_in",),
+        is_on_fn=_ac22_bool("ac22_start_on_plug_in"),
+        icon="mdi:power-plug",
     ),
 )
 

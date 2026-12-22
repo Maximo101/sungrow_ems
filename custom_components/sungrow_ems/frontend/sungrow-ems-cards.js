@@ -55,6 +55,7 @@
     timeToFull: "sensor.sungrow_ems_inverter_time_until_fully_charged",
     timeToEmpty: "sensor.sungrow_ems_inverter_time_until_fully_discharged",
     evPower: "sensor.sungrow_ems_ihomemanager_ev_charger_power",
+    ac22Power: "sensor.sungrow_ems_ev_charger_charging_power",
     totalPv: "sensor.sungrow_ems_inverter_total_pv_generation",
     totalDischarge: "sensor.sungrow_ems_inverter_total_battery_discharge",
     totalCharge: "sensor.sungrow_ems_inverter_total_battery_charge_cumulative",
@@ -63,6 +64,7 @@
     totalExport: "sensor.sungrow_ems_ihomemanager_grid_export_safe",
     totalExportFallback: "sensor.sungrow_ems_inverter_total_export_inverter",
     totalEvCharge: "sensor.sungrow_ems_ihomemanager_total_ev_charge_energy",
+    ac22TotalEnergy: "sensor.sungrow_ems_ev_charger_total_charged_energy",
     freeEnergyActive: "binary_sensor.sungrow_ems_ihomemanager_free_energy_active",
     freeEnergyUsed: "sensor.sungrow_ems_ihomemanager_free_energy_used",
     freeEnergyRemaining: "sensor.sungrow_ems_ihomemanager_free_energy_remaining",
@@ -1231,7 +1233,11 @@
         battery_entity: findEntity(hass, DEFAULT_ENTITIES.batteryPower, "_battery_power"),
         show_soc: false,
       };
-      const ev = findEntity(hass, DEFAULT_ENTITIES.evPower, "_ev_charger_power");
+      const ev = findEntity(
+        hass,
+        [DEFAULT_ENTITIES.ac22Power, DEFAULT_ENTITIES.evPower],
+        "_ev_charger_power"
+      );
       if (hass?.states && ev in hass.states) {
         cfg.ev_entity = ev;
       }
@@ -1955,7 +1961,11 @@
           findOptionalEntity(this._hass, DEFAULT_ENTITIES.batteryUsable, "_battery_usable_energy"),
         ev:
           cfg.ev_entity ||
-          findOptionalEntity(this._hass, DEFAULT_ENTITIES.evPower, "_ev_charger_power"),
+          findOptionalEntity(
+            this._hass,
+            [DEFAULT_ENTITIES.ac22Power, DEFAULT_ENTITIES.evPower],
+            "_ev_charger_power"
+          ),
         evSoc: cfg.ev_soc_entity || "",
       };
     }
@@ -2441,7 +2451,7 @@
         ),
         ev_entity: findOptionalEntity(
           hass,
-          DEFAULT_ENTITIES.totalEvCharge,
+          [DEFAULT_ENTITIES.ac22TotalEnergy, DEFAULT_ENTITIES.totalEvCharge],
           "_total_ev_charge_energy"
         ),
       };
@@ -2592,7 +2602,7 @@
             cfg.ev_entity ||
             findOptionalEntity(
               this._hass,
-              DEFAULT_ENTITIES.totalEvCharge,
+              [DEFAULT_ENTITIES.ac22TotalEnergy, DEFAULT_ENTITIES.totalEvCharge],
               "_total_ev_charge_energy"
             ),
         },
@@ -3644,7 +3654,7 @@
         ),
         ev_entity: findOptionalEntity(
           hass,
-          DEFAULT_ENTITIES.totalEvCharge,
+          [DEFAULT_ENTITIES.ac22TotalEnergy, DEFAULT_ENTITIES.totalEvCharge],
           "_total_ev_charge_energy"
         ),
       };
@@ -3757,7 +3767,7 @@
           cfg.ev_entity ||
           findOptionalEntity(
             this._hass,
-            DEFAULT_ENTITIES.totalEvCharge,
+            [DEFAULT_ENTITIES.ac22TotalEnergy, DEFAULT_ENTITIES.totalEvCharge],
             "_total_ev_charge_energy"
           ),
       };

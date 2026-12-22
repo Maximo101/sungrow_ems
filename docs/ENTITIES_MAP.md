@@ -318,7 +318,52 @@ Computed by `DerivedEngine` on every update of either coordinator and at local m
 | `phase_c_power` | `sensor.sungrow_ems_inverter_phase_c_power` | W | measurement | IR 5021, 13033 | `round(V × I)` (`THREE_PHASE_KEYS`, disabled on 1-phase) |
 | `inverter_conversion_loss` | `sensor.sungrow_ems_inverter_inverter_conversion_loss` | W (diagnostic) | measurement | IR 5017, 5214, 13034 | `max(round(PV DC + Battery − AC output), 0)` |
 
-## Binary sensors (5, `binary_sensor.py`)
+## AC22E-01 EV charger (optional 3rd device, +31 entities when enabled)
+
+Opt-in direct Modbus TCP over TLS 1.2 connection to a Sungrow AC22E-01 EV charger (default port `516`, unit `248`, standard MBAP framing). Creates a separate `AC22E-01` device (`sungrow_ems_ev_charger_*`) without altering any existing iHomeManager EV entities.
+
+### Register sensors (25, `registers.py` / `sensor_types.py`)
+
+| Key | Entity ID | Table / Addr (1-based) | Type / Scale | Unit | Default | Notes |
+|---|---|---|---|---|---|---|
+| `ac22_device_type_code` | `sensor.sungrow_ems_ev_charger_device_type` | IR 21224 | U16 | enum (diag) | off | `0x3F80` = AC22E-01 |
+| `ac22_phase_mode` | `sensor.sungrow_ems_ev_charger_phase_mode` | IR 21225 | U16 | enum (diag) | on | `1` Single phase, `3` Three phase |
+| `ac22_firmware_version` | `sensor.sungrow_ems_ev_charger_firmware_version` | IR 21226–21235 | UTF8 (10) | text (diag) | off | Also shown as device `sw_version` |
+| `ac22_rated_voltage` | `sensor.sungrow_ems_ev_charger_rated_voltage` | IR 21262 | U16 | V (diag) | off | Nominal phase voltage |
+| `ac22_max_charging_current` | `sensor.sungrow_ems_ev_charger_maximum_charging_current` | IR 21263 | U16 ×0.1 | A (diag) | on | Rated / max charging current |
+| `ac22_offline_charging_current` | `sensor.sungrow_ems_ev_charger_offline_charging_current` | IR 21264 | U16 ×0.1 | A (diag) | on | Offline fallback current |
+| `ac22_charger_enabled` | `sensor.sungrow_ems_ev_charger_charger_enabled_state` | IR 21268 | U16 | enum (diag) | off | Exposed as binary sensor below |
+| `ac22_min_charging_power` | `sensor.sungrow_ems_ev_charger_minimum_charging_power` | IR 21272 | U16 | W (diag) | on | Minimum charging power |
+| `ac22_max_charging_power` | `sensor.sungrow_ems_ev_charger_maximum_charging_power` | IR 21273 | U16 | W (diag) | on | Maximum charging power |
+| `ac22_total_charged_energy` | `sensor.sungrow_ems_ev_charger_total_charged_energy` | IR 21300–21301 | U32 ×0.001 | kWh (`total_increasing`) | on | Native lifetime EV energy counter (drop-to-zero guarded); preferred by Energy Bar Chart & Energy Distribution |
+| `ac22_phase_a_voltage` | `sensor.sungrow_ems_ev_charger_phase_a_voltage` | IR 21302 | U16 ×0.1 | V | off | Live Phase A output voltage |
+| `ac22_phase_a_current` | `sensor.sungrow_ems_ev_charger_phase_a_current` | IR 21303 | U16 ×0.1 | A | off | Live Phase A output current |
+| `ac22_phase_b_voltage` | `sensor.sungrow_ems_ev_charger_phase_b_voltage` | IR 21304 | U16 ×0.1 | V | off | Live Phase B output voltage |
+| `ac22_phase_b_current` | `sensor.sungrow_ems_ev_charger_phase_b_current` | IR 21305 | U16 ×0.1 | A | off | Live Phase B output current |
+| `ac22_phase_c_voltage` | `sensor.sungrow_ems_ev_charger_phase_c_voltage` | IR 21306 | U16 ×0.1 | V | off | Live Phase C output voltage |
+| `ac22_phase_c_current` | `sensor.sungrow_ems_ev_charger_phase_c_current` | IR 21307 | U16 ×0.1 | A | off | Live Phase C output current |
+| `ac22_charging_power` | `sensor.sungrow_ems_ev_charger_charging_power` | IR 21308–21309 | U32 | W | on | Live EV charging power; preferred by Live Power Flow & Energy Analysis |
+| `ac22_session_energy` | `sensor.sungrow_ems_ev_charger_session_energy` | IR 21310–21311 | U32 ×0.001 | kWh (`total_increasing`) | on | Current / last session energy |
+| `ac22_control_pilot_voltage` | `sensor.sungrow_ems_ev_charger_control_pilot_voltage` | IR 21312 | U16 ×0.01 | V (diag) | on | IEC 61851 Control Pilot voltage |
+| `ac22_car_connected` | `sensor.sungrow_ems_ev_charger_car_connected_state` | IR 21314 | U16 | enum (diag) | off | Exposed as binary sensor below |
+| `ac22_charging_status` | `sensor.sungrow_ems_ev_charger_charging_status` | IR 21317 | U16 | enum | on | Idle / Standby / Charging / Paused / Completed / Fault |
+| `ac22_offered_charging_current` | `sensor.sungrow_ems_ev_charger_offered_charging_current` | IR 21322 | U16 ×0.1 | A | on | Offered pilot current limit |
+| `ac22_charging_current_setpoint` | `sensor.sungrow_ems_ev_charger_charging_current_setpoint` | HR 21203 | U16 ×0.1 | A (diag) | on | Holding register setpoint readback |
+| `ac22_start_mode` | `sensor.sungrow_ems_ev_charger_start_mode` | HR 21211 | U16 | enum (diag) | on | Stopped / Start with EMS / Start by swiping |
+| `ac22_start_on_plug_in` | `sensor.sungrow_ems_ev_charger_start_charging_on_plug_in_state` | HR 21212 | U16 | enum (diag) | off | Exposed as binary sensor below |
+
+### AC22E-01 binary sensors & diagnostics (+6)
+
+| Key | Entity ID | Platform / Class | Default | Notes |
+|---|---|---|---|---|
+| `ac22_car_connected_bs` | `binary_sensor.sungrow_ems_ev_charger_car_connected` | binary_sensor (`plug`) | on | On when IR 21314 == 1 |
+| `ac22_charging_bs` | `binary_sensor.sungrow_ems_ev_charger_charging` | binary_sensor (`battery_charging`) | on | On when IR 21317 == 3 (Charging) |
+| `ac22_charger_enabled_bs` | `binary_sensor.sungrow_ems_ev_charger_charger_enabled` | binary_sensor (diag) | on | On when IR 21268 == 1 |
+| `ac22_start_on_plug_in_bs` | `binary_sensor.sungrow_ems_ev_charger_start_charging_on_plug_in` | binary_sensor (diag) | on | On when HR 21212 == 1 |
+| `ac22_connection` | `binary_sensor.sungrow_ems_ev_charger_connection` | binary_sensor (`connectivity`, diag) | on | Poll connectivity |
+| `ac22_last_poll` | `sensor.sungrow_ems_ev_charger_last_successful_poll` | sensor (diag) | off | Timestamp of last good AC22 poll |
+
+## Binary sensors (5, +4 with AC22E-01, `binary_sensor.py`)
 
 | Key | Entity ID | Device class | Default | Inputs | On when |
 |---|---|---|---|---|---|
