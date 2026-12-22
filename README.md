@@ -130,6 +130,10 @@ A selection of the entities (some are disabled by default). With an iHomeManager
   <img src="https://raw.githubusercontent.com/Maximo101/sungrow_ems/main/docs/inverter1.png" alt="Sungrow EMS - Inverter">
 </p>
 
+<p align="center">
+  <img src="https://raw.githubusercontent.com/Maximo101/sungrow_ems/main/docs/ev1.png" alt="Sungrow EMS - EV Charger">
+</p>
+
 ### Energy dashboard
 
 | Energy dashboard slot | Entity |
