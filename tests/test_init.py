@@ -47,7 +47,7 @@ async def test_setup_creates_all_entities_and_two_devices(
     assert entry.state is ConfigEntryState.LOADED
 
     entities = er.async_entries_for_config_entry(er.async_get(hass), entry.entry_id)
-    assert len(entities) == 232
+    assert len(entities) == 234
     assert {e.domain for e in entities} == {"sensor", "binary_sensor"}
     assert all(e.unique_id.endswith("_ems") for e in entities)
 
@@ -128,8 +128,10 @@ async def test_battery_sensors(
     assert usable.attributes["usable_capacity_kwh"] == 36.48
     assert usable.attributes["discharge_floor"] == "backup_reserve"
     to_full = hass.states.get(f"{INV}time_until_fully_charged")
-    assert to_full.state == "4h 12m"  # 252 minutes
+    assert to_full.state == "252"  # 4h 12m as duration in minutes
+    assert to_full.attributes["unit_of_measurement"] == "min"
     assert to_full.attributes["minutes"] == 252
+    assert to_full.attributes["formatted"] == "4h 12m"
     assert to_full.attributes["finishes_at"] is not None
     # Not discharging: the estimate is unknown, not unavailable.
     assert hass.states.get(f"{INV}time_until_fully_discharged").state == STATE_UNKNOWN
@@ -139,7 +141,9 @@ async def test_battery_sensors(
     await _poll(hass)
     assert hass.states.get(f"{INV}battery_status").state == "Discharging"
     assert hass.states.get(f"{INV}time_until_fully_charged").state == STATE_UNKNOWN
-    assert hass.states.get(f"{INV}time_until_fully_discharged").state == "10h 51m"
+    to_empty = hass.states.get(f"{INV}time_until_fully_discharged")
+    assert to_empty.state == "651"
+    assert to_empty.attributes["formatted"] == "10h 51m"
 
     # Off grid, the backup reserve becomes usable.
     inverter.set("mb_running_state", 0x1000)
@@ -517,7 +521,7 @@ async def test_migration_1_3_disables_meter_registers_once(
     await hass.config_entries.async_setup(entry.entry_id)
     await hass.async_block_till_done()
 
-    assert entry.minor_version == 4
+    assert entry.minor_version == 5
     for key in _METER_KEYS_ON_BEFORE:
         entity_id = registry.async_get_entity_id(
             "sensor", DOMAIN, make_unique_id(entry, key)
@@ -564,9 +568,84 @@ async def test_migration_1_4_retires_discharge_efficiency(
         minor_version=3,
     )
     await _setup(hass, entry)
-    assert entry.minor_version == 4
+    assert entry.minor_version == 5
     assert "discharge_efficiency" not in entry.options
     assert entry.options["inverter_scan_interval"] == 15
+
+
+async def test_migration_1_5_disables_last_poll_once(
+    hass: HomeAssistant,
+) -> None:
+    """Existing 1.4 installs have Last successful poll disabled once; re-enabling sticks."""
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        title="Sungrow SH10RS",
+        data=dict(ENTRY_DATA),
+        unique_id=SERIAL,
+        version=1,
+        minor_version=4,
+    )
+    entry.add_to_hass(hass)
+    registry = er.async_get(hass)
+    for key in ("inverter_last_poll", "ihm_last_poll"):
+        registry.async_get_or_create(
+            "sensor", DOMAIN, make_unique_id(entry, key), config_entry=entry
+        )
+    await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert entry.minor_version == 5
+    for key in ("inverter_last_poll", "ihm_last_poll"):
+        entity_id = registry.async_get_entity_id(
+            "sensor", DOMAIN, make_unique_id(entry, key)
+        )
+        assert (
+            registry.async_get(entity_id).disabled_by
+            is er.RegistryEntryDisabler.INTEGRATION
+        )
+
+
+async def test_battery_full_and_reserve_binary_sensors_hysteresis(
+    hass: HomeAssistant, entry: MockConfigEntry, inverter: FakeDevice
+) -> None:
+    """Battery full and Battery at reserve track thresholds with hysteresis."""
+    full_id = "binary_sensor.sungrow_ems_inverter_battery_full"
+    reserve_id = "binary_sensor.sungrow_ems_inverter_battery_at_reserve"
+    inverter.set("mb_backup_reserve_soc", 6)
+    inverter.set("mb_battery_soc", 655)  # 65.5 %
+    await _setup(hass, entry)
+    assert hass.states.get(full_id).state == STATE_OFF
+    assert hass.states.get(reserve_id).state == STATE_OFF
+
+    # Reach full (>= 99.5 %), stay on at 98.5 % (deadband), turn off at 98.0 %.
+    inverter.set("mb_battery_soc", 996)
+    await _poll(hass)
+    assert hass.states.get(full_id).state == STATE_ON
+    inverter.set("mb_battery_soc", 985)
+    await _poll(hass)
+    assert hass.states.get(full_id).state == STATE_ON
+    inverter.set("mb_battery_soc", 980)
+    await _poll(hass)
+    assert hass.states.get(full_id).state == STATE_OFF
+
+    # Reach reserve floor (6 % + 0.5 % = 6.5 %), stay on at 7.5 %, clear at 8.5 %.
+    inverter.set("mb_battery_soc", 64)  # 6.4 %
+    await _poll(hass)
+    assert hass.states.get(reserve_id).state == STATE_ON
+    assert hass.states.get(reserve_id).attributes["floor_source"] == "backup_reserve"
+    inverter.set("mb_battery_soc", 75)  # 7.5 %
+    await _poll(hass)
+    assert hass.states.get(reserve_id).state == STATE_ON
+    inverter.set("mb_battery_soc", 85)  # 8.5 %
+    await _poll(hass)
+    assert hass.states.get(reserve_id).state == STATE_OFF
+
+    # Off-grid releases backup reserve (floor drops to 0 %): 6.4 % is no longer at reserve.
+    inverter.set("mb_running_state", 0x1000)
+    inverter.set("mb_battery_soc", 64)
+    await _poll(hass)
+    assert hass.states.get(reserve_id).state == STATE_OFF
+    assert hass.states.get(reserve_id).attributes["floor_source"] == "min_soc"
 
 
 async def test_derived_engine_does_not_double_feed_spike_filter(

@@ -181,6 +181,12 @@ async def test_pricing_capped_windows_and_midnight_rollover(
         await hass.async_block_till_done()
 
         assert float(hass.states.get(PRICE_ID).state) == pytest.approx(0.30)
+        assert (
+            hass.states.get(
+                "sensor.sungrow_ems_ihomemanager_current_tariff_period"
+            ).state
+            == "Shoulder"
+        )
         assert float(hass.states.get(DAILY_IMPORT_ID).state) == pytest.approx(0.60)
         assert float(hass.states.get(DAILY_NET_ID).state) == pytest.approx(1.60)
         assert float(hass.states.get(TOTAL_COST_ID).state) == pytest.approx(1.60)
@@ -197,6 +203,12 @@ async def test_pricing_capped_windows_and_midnight_rollover(
         await hass.async_block_till_done()
 
         assert float(hass.states.get(FIT_ID).state) == pytest.approx(0.05)
+        assert (
+            hass.states.get(
+                "sensor.sungrow_ems_ihomemanager_current_tariff_period"
+            ).state
+            == "Peak"
+        )
         assert float(hass.states.get(DAILY_EXPORT_ID).state) == pytest.approx(0.70)
         # Daily net = 1.00 supply + 0.60 import - 0.70 export = 0.90.
         assert float(hass.states.get(DAILY_NET_ID).state) == pytest.approx(0.90)
@@ -211,6 +223,12 @@ async def test_pricing_capped_windows_and_midnight_rollover(
         await hass.async_block_till_done()
 
         # Yesterday captured as $0.90; today resets to supply charge ($1.00).
+        assert (
+            hass.states.get(
+                "sensor.sungrow_ems_ihomemanager_current_tariff_period"
+            ).state
+            == "Off-peak"
+        )
         assert float(hass.states.get(YESTERDAY_NET_ID).state) == pytest.approx(0.90)
         assert float(hass.states.get(DAILY_IMPORT_ID).state) == pytest.approx(0.00)
         assert float(hass.states.get(DAILY_EXPORT_ID).state) == pytest.approx(0.00)

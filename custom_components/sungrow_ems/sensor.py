@@ -50,6 +50,7 @@ from .planner import (
 from .pricing import (
     PRICING_CURRENT_FIT_KEY,
     PRICING_CURRENT_IMPORT_PRICE_KEY,
+    PRICING_CURRENT_TARIFF_PERIOD_KEY,
     PRICING_DAILY_EXPORT_CREDIT_KEY,
     PRICING_DAILY_IMPORT_COST_KEY,
     PRICING_DAILY_NET_COST_KEY,
@@ -57,6 +58,8 @@ from .pricing import (
     PRICING_TOTAL_ELECTRICITY_COST_KEY,
     PRICING_TOTAL_EXPORT_CREDIT_KEY,
     PRICING_YESTERDAY_NET_COST_KEY,
+    TARIFF_PERIOD_LABELS,
+    TARIFF_PERIOD_OPTIONS,
     PricingTracker,
 )
 from .profiles import THREE_PHASE_KEYS
@@ -158,6 +161,7 @@ async def async_setup_entry(
                 PricingDailyExportCreditSensor(pr_coord, runtime.pricing),
                 PricingCurrentImportPriceSensor(pr_coord, runtime.pricing),
                 PricingCurrentFitSensor(pr_coord, runtime.pricing),
+                PricingCurrentTariffPeriodSensor(pr_coord, runtime.pricing),
                 PricingDailyNetCostSensor(pr_coord, runtime.pricing),
                 PricingYesterdayNetCostSensor(pr_coord, runtime.pricing),
                 PricingTotalElectricityCostSensor(pr_coord, runtime.pricing),
@@ -774,6 +778,40 @@ class PricingCurrentFitSensor(_PricingSensorBase):
                 f"{s.fit_peak_start.strftime('%H:%M')}-{s.fit_peak_end.strftime('%H:%M')}"
             )
         return attrs
+
+
+class PricingCurrentTariffPeriodSensor(_PricingSensorBase):
+    """Active electricity import tariff period (enum, logs transitions in Activity)."""
+
+    _attr_device_class = SensorDeviceClass.ENUM
+    _attr_icon = "mdi:clock-outline"
+
+    def __init__(
+        self, coordinator: SungrowEmsCoordinator, tracker: PricingTracker
+    ) -> None:
+        self._attr_options = list(TARIFF_PERIOD_OPTIONS)
+        super().__init__(
+            coordinator,
+            tracker,
+            PRICING_CURRENT_TARIFF_PERIOD_KEY,
+            "Current tariff period",
+        )
+
+    @property
+    def native_value(self) -> str | None:
+        if not self._tracker.is_ready:
+            return None
+        period = self._tracker.current_import_period
+        return TARIFF_PERIOD_LABELS.get(period, "Shoulder")
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        return {
+            "period_code": self._tracker.current_import_period,
+            "import_price": self._tracker.current_import_price,
+            "feed_in_tariff": self._tracker.current_fit_rate,
+            "fit_period": self._tracker.current_fit_period,
+        }
 
 
 class PricingDailyImportCostSensor(_PricingSensorBase):

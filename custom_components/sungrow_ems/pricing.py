@@ -85,6 +85,7 @@ _LOGGER = logging.getLogger(__name__)
 
 PRICING_CURRENT_IMPORT_PRICE_KEY = "current_electricity_price"
 PRICING_CURRENT_FIT_KEY = "current_feed_in_tariff"
+PRICING_CURRENT_TARIFF_PERIOD_KEY = "current_tariff_period"
 PRICING_DAILY_IMPORT_COST_KEY = "daily_import_cost"
 PRICING_DAILY_EXPORT_CREDIT_KEY = "daily_export_credit"
 PRICING_DAILY_NET_COST_KEY = "daily_net_cost"
@@ -92,9 +93,23 @@ PRICING_YESTERDAY_NET_COST_KEY = "yesterday_net_cost"
 PRICING_TOTAL_ELECTRICITY_COST_KEY = "total_electricity_cost"
 PRICING_TOTAL_EXPORT_CREDIT_KEY = "total_export_credit"
 
+TARIFF_PERIOD_LABELS: Mapping[str, str] = {
+    "special": "Special",
+    "peak": "Peak",
+    "off_peak": "Off-peak",
+    "shoulder": "Shoulder",
+}
+TARIFF_PERIOD_OPTIONS: tuple[str, ...] = (
+    "Special",
+    "Peak",
+    "Off-peak",
+    "Shoulder",
+)
+
 PRICING_SENSOR_KEYS: tuple[str, ...] = (
     PRICING_CURRENT_IMPORT_PRICE_KEY,
     PRICING_CURRENT_FIT_KEY,
+    PRICING_CURRENT_TARIFF_PERIOD_KEY,
     PRICING_DAILY_IMPORT_COST_KEY,
     PRICING_DAILY_EXPORT_CREDIT_KEY,
     PRICING_DAILY_NET_COST_KEY,

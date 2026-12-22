@@ -206,6 +206,16 @@ _DISABLED_IN_1_3_WITH_IHM = (
     "mb_total_direct_consumption",
 )
 
+#: Disabled by default to keep per-poll timestamp updates out of the device
+#: Activity log. The 1.4 -> 1.5 migration disables them once on existing
+#: installs that created them while enabled; re-enabling afterwards is
+#: respected.
+_DISABLED_IN_1_5 = (
+    "inverter_last_poll",
+    "ihm_last_poll",
+    "ac22_last_poll",
+)
+
 
 def _build_hub(
     entry: SungrowEmsConfigEntry,
@@ -681,6 +691,12 @@ async def async_migrate_entry(
         }
         hass.config_entries.async_update_entry(entry, options=options, minor_version=4)
         _LOGGER.debug("Migrated %s to version 1.4", entry.title)
+    if entry.version == 1 and entry.minor_version < 5:
+        # 1.5: disable per-poll timestamp sensors once on existing installs so
+        # they stop flooding the device Activity log. Re-enabling is respected.
+        _disable_entities(hass, entry, _DISABLED_IN_1_5)
+        hass.config_entries.async_update_entry(entry, minor_version=5)
+        _LOGGER.debug("Migrated %s to version 1.5", entry.title)
     return True
 
 

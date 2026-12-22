@@ -86,7 +86,7 @@ from homeassistant.components.sensor import (
     SensorExtraStoredData,
     SensorStateClass,
 )
-from homeassistant.const import EntityCategory, UnitOfEnergy
+from homeassistant.const import EntityCategory, UnitOfEnergy, UnitOfTime
 from homeassistant.core import CALLBACK_TYPE, HomeAssistant, callback
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.event import async_track_time_change
@@ -1456,13 +1456,18 @@ DERIVED_SENSORS: tuple[SungrowDerivedSensorEntityDescription, ...] = (
         device_class=SensorDeviceClass.ENUM,
         options=list(BATTERY_STATES),
     ),
-    # Shown as "7h 27m" (text). The number of minutes and the estimated
-    # finish time are attributes, for automations and templates.
+    # Numeric duration in minutes (SensorDeviceClass.DURATION) so Home Assistant
+    # renders it cleanly, plots it as a graph, and excludes minute-by-minute
+    # updates from the device Activity log. Formatted text and estimated finish
+    # time remain available as attributes.
     SungrowDerivedSensorEntityDescription(
         key=BATTERY_TIME_TO_FULL,
         name="Time until fully charged",
         device=Device.INVERTER,
         kind="battery",
+        device_class=SensorDeviceClass.DURATION,
+        state_class=SensorStateClass.MEASUREMENT,
+        native_unit_of_measurement=UnitOfTime.MINUTES,
         icon="mdi:battery-clock",
         available_keys=(BATTERY_USABLE_ENERGY, BATTERY_STATUS),
     ),
@@ -1471,6 +1476,9 @@ DERIVED_SENSORS: tuple[SungrowDerivedSensorEntityDescription, ...] = (
         name="Time until fully discharged",
         device=Device.INVERTER,
         kind="battery",
+        device_class=SensorDeviceClass.DURATION,
+        state_class=SensorStateClass.MEASUREMENT,
+        native_unit_of_measurement=UnitOfTime.MINUTES,
         icon="mdi:battery-clock-outline",
         available_keys=(BATTERY_USABLE_ENERGY, BATTERY_STATUS),
     ),
@@ -1723,7 +1731,9 @@ class SungrowSystemStatusSensor(SungrowDerivedSensor):
 class SungrowBatterySensor(SungrowDerivedSensor):
     """Battery status, usable energy and the two time estimates."""
 
-    _unrecorded_attributes = frozenset({"average_power_w", "finishes_at", "minutes"})
+    _unrecorded_attributes = frozenset(
+        {"average_power_w", "finishes_at", "formatted", "minutes"}
+    )
 
     @property
     def available(self) -> bool:
@@ -1739,13 +1749,6 @@ class SungrowBatterySensor(SungrowDerivedSensor):
         return self.entity_description.icon
 
     @property
-    def native_value(self) -> Any:
-        value = super().native_value
-        if self.entity_description.key in _BATTERY_TIME_KEYS:
-            return format_hours_minutes(value)
-        return value
-
-    @property
     def extra_state_attributes(self) -> dict[str, Any] | None:
         details = self._engine.values.get("battery_details") or {}
         attrs = details.get(self.entity_description.key)
@@ -1756,6 +1759,7 @@ class SungrowBatterySensor(SungrowDerivedSensor):
         return {
             **(attrs or {}),
             "minutes": minutes,
+            "formatted": format_hours_minutes(minutes),
             "finishes_at": (dt_util.now() + timedelta(minutes=minutes))
             .replace(second=0, microsecond=0)
             .isoformat()

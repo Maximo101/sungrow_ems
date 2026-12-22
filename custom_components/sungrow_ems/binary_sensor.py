@@ -11,6 +11,9 @@
 * AC22E-01 EV charger (optional 3rd device): Car connected (IR 21314 == 1),
   Charging (IR 21317 == 3), Charger enabled (IR 21268 == 1), and Start
   charging on plug-in (HR 21212 == 1).
+* Battery full / Battery at reserve (inverter): hysteresis-guarded status
+  sensors (2 % deadband) so the device Activity log records when the battery
+  reaches full charge or hits its active discharge floor without chattering.
 * Connection (one per device): on while the device is being polled
   successfully, off once its entities have gone unavailable. It only changes
   state on a real connect or disconnect, so it adds nothing to the Activity
@@ -31,7 +34,7 @@ from homeassistant.components.binary_sensor import (
     BinarySensorEntityDescription,
 )
 from homeassistant.const import EntityCategory
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
@@ -232,6 +235,8 @@ async def async_setup_entry(
         coordinator = runtime.coordinator_for(description.device)
         if coordinator is not None:
             entities.append(SungrowBinarySensor(coordinator, description))
+    entities.append(SungrowBatteryFullBinarySensor(runtime.inverter))
+    entities.append(SungrowBatteryAtReserveBinarySensor(runtime.inverter))
     entities.extend(SungrowConnectionSensor(c) for c in runtime.coordinators)
     if runtime.free_energy is not None:
         entities.append(
@@ -370,3 +375,146 @@ class FreeEnergyActiveBinarySensor(SungrowNamedEntity, BinarySensorEntity):
     async def async_added_to_hass(self) -> None:
         await super().async_added_to_hass()
         self.async_on_remove(self._tracker.add_listener(self.async_write_ha_state))
+
+
+_BATTERY_FULL_ON_PCT = 99.5
+_BATTERY_FULL_OFF_PCT = 98.0
+_BATTERY_RESERVE_ON_MARGIN_PCT = 0.5
+_BATTERY_RESERVE_OFF_MARGIN_PCT = 2.5
+
+
+class SungrowBatteryFullBinarySensor(SungrowEmsEntity, BinarySensorEntity):
+    """On when reported battery SoC reaches full (with 1.5 % hysteresis)."""
+
+    _unrecorded_attributes = frozenset({"soc"})
+
+    def __init__(self, coordinator: SungrowEmsCoordinator) -> None:
+        super().__init__(coordinator, "battery_full", "Battery full")
+        self.entity_description = BinarySensorEntityDescription(
+            key="battery_full", name="Battery full"
+        )
+        self._state: bool | None = None
+
+    def _soc(self) -> float | None:
+        data = self.coordinator.data
+        if data is None:
+            return None
+        val = data.values.get("mb_battery_soc")
+        if val is None or isinstance(val, bool):
+            return None
+        return float(val)
+
+    def _evaluate(self) -> bool | None:
+        soc = self._soc()
+        if soc is None:
+            return None
+        if self._state is True:
+            self._state = soc > _BATTERY_FULL_OFF_PCT
+        elif self._state is False:
+            self._state = soc >= _BATTERY_FULL_ON_PCT
+        else:
+            self._state = soc >= _BATTERY_FULL_ON_PCT
+        return self._state
+
+    @callback
+    def _handle_coordinator_update(self) -> None:
+        self._evaluate()
+        super()._handle_coordinator_update()
+
+    @property
+    def available(self) -> bool:
+        return super().available and self._soc() is not None
+
+    @property
+    def is_on(self) -> bool | None:
+        if self._state is None:
+            return self._evaluate()
+        return self._state
+
+    @property
+    def icon(self) -> str:
+        return "mdi:battery-check" if self.is_on else "mdi:battery-outline"
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any] | None:
+        soc = self._soc()
+        if soc is None:
+            return None
+        return {"soc": round(soc, 1), "threshold_pct": _BATTERY_FULL_ON_PCT}
+
+
+class SungrowBatteryAtReserveBinarySensor(SungrowEmsEntity, BinarySensorEntity):
+    """On when reported battery SoC reaches the active discharge floor (with 2 % hysteresis)."""
+
+    _unrecorded_attributes = frozenset({"soc"})
+
+    def __init__(self, coordinator: SungrowEmsCoordinator) -> None:
+        super().__init__(coordinator, "battery_at_reserve", "Battery at reserve")
+        self.entity_description = BinarySensorEntityDescription(
+            key="battery_at_reserve", name="Battery at reserve"
+        )
+        self._state: bool | None = None
+
+    def _soc_and_floor(self) -> tuple[float | None, float]:
+        data = self.coordinator.data
+        if data is None:
+            return None, 0.0
+        val = data.values.get("mb_battery_soc")
+        if val is None or isinstance(val, bool):
+            return None, 0.0
+        soc = float(val)
+        off_grid = data.raw.get("mb_running_state") == RUNNING_STATE_OFF_GRID
+        reserve_raw = data.values.get("mb_backup_reserve_soc")
+        floor = 0.0
+        if (
+            not off_grid
+            and reserve_raw is not None
+            and not isinstance(reserve_raw, bool)
+        ):
+            floor = min(max(float(reserve_raw), 0.0), 100.0)
+        return soc, floor
+
+    def _evaluate(self) -> bool | None:
+        soc, floor = self._soc_and_floor()
+        if soc is None:
+            return None
+        on_threshold = floor + _BATTERY_RESERVE_ON_MARGIN_PCT
+        off_threshold = floor + _BATTERY_RESERVE_OFF_MARGIN_PCT
+        if self._state is True:
+            self._state = soc < off_threshold
+        elif self._state is False:
+            self._state = soc <= on_threshold
+        else:
+            self._state = soc <= on_threshold
+        return self._state
+
+    @callback
+    def _handle_coordinator_update(self) -> None:
+        self._evaluate()
+        super()._handle_coordinator_update()
+
+    @property
+    def available(self) -> bool:
+        soc, _ = self._soc_and_floor()
+        return super().available and soc is not None
+
+    @property
+    def is_on(self) -> bool | None:
+        if self._state is None:
+            return self._evaluate()
+        return self._state
+
+    @property
+    def icon(self) -> str:
+        return "mdi:battery-alert-variant-outline" if self.is_on else "mdi:battery-high"
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any] | None:
+        soc, floor = self._soc_and_floor()
+        if soc is None:
+            return None
+        return {
+            "soc": round(soc, 1),
+            "floor_soc": round(floor, 1),
+            "floor_source": "backup_reserve" if floor > 0 else "min_soc",
+        }

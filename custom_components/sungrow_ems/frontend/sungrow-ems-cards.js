@@ -2128,23 +2128,39 @@
               ? "Discharging"
               : "Idle";
 
-      const tFull = e.timeToFull && this._hass?.states?.[e.timeToFull]?.state;
-      const tEmpty = e.timeToEmpty && this._hass?.states?.[e.timeToEmpty]?.state;
+      const formatDuration = (entityId) => {
+        if (!entityId) return null;
+        const st = this._hass?.states?.[entityId];
+        if (!st || !st.state || st.state === "unknown" || st.state === "unavailable") {
+          return null;
+        }
+        const num = Number(st.state);
+        if (Number.isFinite(num) && num >= 0) {
+          const unit = st.attributes?.unit_of_measurement || "min";
+          let mins = num;
+          if (unit === "h") mins = num * 60;
+          else if (unit === "s") mins = num / 60;
+          else if (unit === "d") mins = num * 1440;
+          const total = Math.max(0, Math.round(mins));
+          const hours = Math.floor(total / 60);
+          const rest = total % 60;
+          return `${hours}h ${rest}m`;
+        }
+        return st.state;
+      };
+
+      const tFull = formatDuration(e.timeToFull);
+      const tEmpty = formatDuration(e.timeToEmpty);
       const usableVal = e.usable ? getNumericState(this._hass, e.usable) : null;
 
       let footerMetricLabel = "Usable";
       let footerMetricValue = usableVal !== null ? `${usableVal.toFixed(1)} kWh` : "--";
       let footerMetricEntity = e.usable;
-      if (batteryStatus === "Charging" && tFull && tFull !== "unknown" && tFull !== "unavailable") {
+      if (batteryStatus === "Charging" && tFull) {
         footerMetricLabel = "Full in";
         footerMetricValue = tFull;
         footerMetricEntity = e.timeToFull;
-      } else if (
-        batteryStatus === "Discharging" &&
-        tEmpty &&
-        tEmpty !== "unknown" &&
-        tEmpty !== "unavailable"
-      ) {
+      } else if (batteryStatus === "Discharging" && tEmpty) {
         footerMetricLabel = "Empty in";
         footerMetricValue = tEmpty;
         footerMetricEntity = e.timeToEmpty;

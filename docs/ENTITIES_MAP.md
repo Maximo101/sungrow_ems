@@ -15,18 +15,18 @@ Supersedes the v0.1.10 map. What changed in 0.2.0:
 
 | Install | Entities (control off) | Enabled by default |
 |---|---|---|
-| Inverter + iHM + AC22E-01 | **263** (+2 with PVOutput = 265) | 130 |
-| Inverter + iHM | **232** (+2 with PVOutput = 234) | 112 |
-| Inverter + AC22E-01 | **203** (+2 with PVOutput = 205) | 94 |
-| Inverter only | **172** (+2 with PVOutput = 174) | 76 |
+| Inverter + iHM + AC22E-01 | **265** (+2 with PVOutput = 267) | 132 |
+| Inverter + iHM | **234** (+2 with PVOutput = 236) | 114 |
+| Inverter + AC22E-01 | **205** (+2 with PVOutput = 207) | 96 |
+| Inverter only | **174** (+2 with PVOutput = 176) | 78 |
 
-232 = 181 register sensors (103 + 32 inverter, 34 + 12 iHM) + 2 *Last successful poll* + 44 derived sensors + 3 binary sensors + 2 *Connection*.
-172 = 135 inverter register sensors + 1 poll + 33 derived (the 11 iHM-only ones are skipped) + 2 binary (no EV charger fault) + 1 connection.
+234 = 181 register sensors (103 + 32 inverter, 34 + 12 iHM) + 2 *Last successful poll* + 44 derived sensors + 5 binary sensors + 2 *Connection*.
+174 = 135 inverter register sensors + 1 poll + 33 derived (the 11 iHM-only ones are skipped) + 4 binary (no EV charger fault) + 1 connection.
 Adding the optional **AC22E-01** EV charger device adds **+31** entities (**18** enabled by default): 25 register sensors (22 input + 3 holding), 4 binary sensors, 1 *Connection* binary sensor, and 1 *Last successful poll* sensor.
 
 With **Enable free-energy window tracker** on, add 3 read-only entities on the iHM device (inverter device without an iHM): *Free energy active* (`binary_sensor`), *Free energy used* (`sensor`, kWh daily total), and *Free energy remaining* (`sensor`, kWh). Turning it off removes them from the registry again.
 
-With **Enable electricity pricing & cost tracker** on, add 8 read-only sensors on the iHM device (inverter device without an iHM): *Current electricity price*, *Current feed-in tariff*, *Daily import cost*, *Daily export credit*, *Daily net cost*, *Yesterday net cost*, *Total electricity cost* and *Total export credit*. Turning it off removes them from the registry again.
+With **Enable electricity pricing & cost tracker** on, add 9 read-only sensors on the iHM device (inverter device without an iHM): *Current electricity price*, *Current feed-in tariff*, *Current tariff period*, *Daily import cost*, *Daily export credit*, *Daily net cost*, *Yesterday net cost*, *Total electricity cost* and *Total export credit*. Turning it off removes them from the registry again.
 
 With **Enable battery & overnight load planner** on, add 5 read-only sensors on the iHM device (inverter device without an iHM): *Predicted overnight load*, *Required overnight SoC*, *Exportable battery surplus*, *Exportable surplus SoC* and *Estimated sunrise SoC*. Turning it off removes them from the registry again.
 
@@ -379,7 +379,7 @@ Opt-in direct Modbus TCP over TLS 1.2 connection to a Sungrow AC22E-01 EV charge
 | `ac22_connection` | `binary_sensor.sungrow_ems_ev_charger_connection` | binary_sensor (`connectivity`, diag) | on | Poll connectivity |
 | `ac22_last_poll` | `sensor.sungrow_ems_ev_charger_last_successful_poll` | sensor (diag) | off | Timestamp of last good AC22 poll |
 
-## Binary sensors (5, +5 with AC22E-01, `binary_sensor.py`)
+## Binary sensors (7, +5 with AC22E-01, `binary_sensor.py`)
 
 (See *AC22E-01 binary sensors & diagnostics* above for the 4 AC22 status binary sensors plus `ac22_connection`.)
 
@@ -387,6 +387,8 @@ Opt-in direct Modbus TCP over TLS 1.2 connection to a Sungrow AC22E-01 EV charge
 |---|---|---|---|---|---|
 | `off_grid` | `binary_sensor.sungrow_ems_inverter_off_grid_backup_mode` | — | on | 13000 | Running state is exactly 0x1000 (never a bitmask: `& 0x1000` also matches standby/fault states). Attributes: `running_state`, `running_state_code`, `backup_power` |
 | `inverter_fault` | `binary_sensor.sungrow_ems_inverter_inverter_fault` | problem | on | IR 13052, 13054, 13056, 13058, 13060, 13062, 13064, 13066, 13072, 13074, 13076 | Any fault word ≠ 0. Attributes `faults` and `alarms` (13050, 13068, 13070, 13078) list the set bits by name (`FAULT_BITS`) |
+| `battery_full` | `binary_sensor.sungrow_ems_inverter_battery_full` | — | on | 13022 (`mb_battery_soc`) | Reported SoC ≥ 99.5 % (clears ≤ 98.0 %, hysteresis prevents chatter) |
+| `battery_at_reserve` | `binary_sensor.sungrow_ems_inverter_battery_at_reserve` | — | on | 13022, 13100, 13000 | Reported SoC ≤ active discharge floor + 0.5 % (clears ≥ floor + 2.5 %; floor is backup reserve on-grid or 0 % off-grid) |
 | `ev_charger_fault` (iHM only) | `binary_sensor.sungrow_ems_ihomemanager_ev_charger_fault` | problem | on | 8552 | Charger status is not one of 1 Idle, 2 Standby, 3 Charging, 4 Paused by charger, 5 Paused by vehicle, 6 Charging completed (8, 9, 10 seen in the field) |
 | `inverter_connection` | `binary_sensor.sungrow_ems_inverter_connection` | connectivity (diagnostic) | on | poll health | Off once the coordinator has failed `failure_threshold` polls in a row; attribute `last_error` only while off |
 | `ihm_connection` (iHM only) | `binary_sensor.sungrow_ems_ihomemanager_connection` | connectivity (diagnostic) | on | poll health | As above |
@@ -413,7 +415,7 @@ Attached to the iHomeManager device when configured, otherwise the inverter devi
 | `free_energy_used` | `sensor.sungrow_ems_ihomemanager_free_energy_used` | sensor (`RestoreSensor`) | kWh (`total`, midnight reset) | Grid import accumulated strictly inside today's window |
 | `free_energy_remaining` | `sensor.sungrow_ems_ihomemanager_free_energy_remaining` | sensor | kWh (`measurement`) | Remaining kWh before the daily cap; unavailable when cap is 0 (unlimited) |
 
-### Electricity pricing & cost tracker (+8, `pricing.py`)
+### Electricity pricing & cost tracker (+9, `pricing.py`)
 
 Uses Home Assistant's configured currency (`hass.config.currency`).
 
@@ -421,6 +423,7 @@ Uses Home Assistant's configured currency (`hass.config.currency`).
 |---|---|---|---|---|
 | `current_electricity_price` | `sensor.sungrow_ems_ihomemanager_current_electricity_price` | `<currency>/kWh` | measurement | Live import price (Special/Free → Peak → Off-peak → Default/Shoulder); ready for HA Energy dashboard |
 | `current_feed_in_tariff` | `sensor.sungrow_ems_ihomemanager_current_feed_in_tariff` | `<currency>/kWh` | measurement | Live export rate (Peak FiT → Default FiT); ready for HA Energy dashboard |
+| `current_tariff_period` | `sensor.sungrow_ems_ihomemanager_current_tariff_period` | enum | — | Active import tariff period (`Special`, `Peak`, `Off-peak`, `Shoulder`); logs tariff transitions cleanly in the Activity panel |
 | `daily_import_cost` | `sensor.sungrow_ems_ihomemanager_daily_import_cost` | `<currency>` | total (`monetary`, midnight reset) | Today's grid import cost; anchors `RestoreSensor` persistence for the tracker |
 | `daily_export_credit` | `sensor.sungrow_ems_ihomemanager_daily_export_credit` | `<currency>` | total (`monetary`, midnight reset) | Today's grid export credit |
 | `daily_net_cost` | `sensor.sungrow_ems_ihomemanager_daily_net_cost` | `<currency>` | measurement | `daily_supply_charge + daily_import_cost − daily_export_credit` (negative on credit days) |

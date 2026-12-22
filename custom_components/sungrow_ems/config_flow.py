@@ -773,7 +773,7 @@ class SungrowEmsConfigFlow(_PVOutputSteps, ConfigFlow, domain=DOMAIN):
     """Handle a config flow for Sungrow EMS."""
 
     VERSION = 1
-    MINOR_VERSION = 4
+    MINOR_VERSION = 5
 
     def __init__(self) -> None:
         super().__init__()
