@@ -139,17 +139,6 @@ INVERTER_EXTRA: tuple[Extra, ...] = (
         },
     ),
     ("holding", 33274, 33274, {33274: ("load_rated_power", 1)}),
-    (
-        "input",
-        13200,
-        13207,
-        {
-            13200: ("ch2_total_active_power", 2),
-            13202: ("ch2_phase_a_active_power", 2),
-            13204: ("ch2_phase_b_active_power", 2),
-            13206: ("ch2_phase_c_active_power", 2),
-        },
-    ),
 )
 
 BATTERY_EXTRA: tuple[Extra, ...] = (

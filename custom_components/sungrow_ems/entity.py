@@ -13,6 +13,8 @@ from homeassistant.util import slugify
 
 from .const import (
     ENTITY_ID_PREFIX_AC22,
+    ENTITY_ID_PREFIX_BATTERY,
+    ENTITY_ID_PREFIX_BATTERY_2,
     ENTITY_ID_PREFIX_IHM,
     ENTITY_ID_PREFIX_INVERTER,
     UNIQUE_ID_SUFFIX,
@@ -44,6 +46,10 @@ def default_entity_id(entity: Entity, device: Device, name: str) -> str:
         prefix = ENTITY_ID_PREFIX_IHM
     elif device is Device.AC22:
         prefix = ENTITY_ID_PREFIX_AC22
+    elif device is Device.BATTERY:
+        prefix = ENTITY_ID_PREFIX_BATTERY
+    elif device is Device.BATTERY_2:
+        prefix = ENTITY_ID_PREFIX_BATTERY_2
     else:
         prefix = ENTITY_ID_PREFIX_INVERTER
     return f"{domain}.{prefix}_{slugify(name)}"

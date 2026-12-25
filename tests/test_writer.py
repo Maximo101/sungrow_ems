@@ -209,11 +209,12 @@ async def test_model_gate(setup) -> None:
 def test_profiles() -> None:
     rs = profile_for(0xD1B)
     assert rs.family is ModelFamily.SH_RS and rs.phases == 1 and rs.mppt_count == 4
-    assert rs.skip_blocks == frozenset({"inv_hold_pv_limit"})
+    assert rs.skip_blocks == frozenset({"inv_hold_pv_limit", "inv_ch2_meter"})
     t = profile_for(0xE26)
     assert t.model == "SH20T" and t.mppt_count == 3
     assert "inv_mppt4" in t.skip_blocks
     assert "inv_hold_pv_limit" not in t.skip_blocks
+    assert "inv_ch2_meter" not in t.skip_blocks
     assert "mb_battery_capacity_13039" in t.unsupported_keys
     assert profile_for(None).family is ModelFamily.UNKNOWN
 

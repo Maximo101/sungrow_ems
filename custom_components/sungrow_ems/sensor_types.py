@@ -614,6 +614,30 @@ INVERTER_SENSORS: tuple[SungrowSensorEntityDescription, ...] = (
         diagnostic=True,
         icon="mdi:chip",
     ),
+    _d(
+        "mb_ch2_total_active_power",
+        "Channel 2 meter active power",
+        "power_w",
+        enabled=False,
+    ),
+    _d(
+        "mb_ch2_phase_a_power",
+        "Channel 2 meter phase A power",
+        "power_w",
+        enabled=False,
+    ),
+    _d(
+        "mb_ch2_phase_b_power",
+        "Channel 2 meter phase B power",
+        "power_w",
+        enabled=False,
+    ),
+    _d(
+        "mb_ch2_phase_c_power",
+        "Channel 2 meter phase C power",
+        "power_w",
+        enabled=False,
+    ),
 )
 
 # ---------------------------------------------------------------------------
@@ -1161,6 +1185,46 @@ AC22_SETTING_SENSORS: tuple[SungrowSensorEntityDescription, ...] = (
     ),
 )
 
+BATTERY_SENSORS: tuple[SungrowSensorEntityDescription, ...] = (
+    _d("bat_voltage", "Voltage", "voltage", icon="mdi:battery-charging"),
+    _d("bat_current", "Current", "current", icon="mdi:current-dc"),
+    _d("bat_temperature", "Temperature", "temperature"),
+    _d("bat_soc", "SoC", "battery"),
+    _d("bat_soh", "Health", "percent", icon="mdi:battery-heart-variant"),
+    _d(
+        "bat_total_charge",
+        "Total charge",
+        "energy",
+        icon="mdi:battery-plus",
+    ),
+    _d(
+        "bat_total_discharge",
+        "Total discharge",
+        "energy",
+        icon="mdi:battery-minus",
+    ),
+)
+
+BATTERY_2_SENSORS: tuple[SungrowSensorEntityDescription, ...] = (
+    _d("bat2_voltage", "Voltage", "voltage", icon="mdi:battery-charging"),
+    _d("bat2_current", "Current", "current", icon="mdi:current-dc"),
+    _d("bat2_temperature", "Temperature", "temperature"),
+    _d("bat2_soc", "SoC", "battery"),
+    _d("bat2_soh", "Health", "percent", icon="mdi:battery-heart-variant"),
+    _d(
+        "bat2_total_charge",
+        "Total charge",
+        "energy",
+        icon="mdi:battery-plus",
+    ),
+    _d(
+        "bat2_total_discharge",
+        "Total discharge",
+        "energy",
+        icon="mdi:battery-minus",
+    ),
+)
+
 SENSOR_DESCRIPTIONS: tuple[SungrowSensorEntityDescription, ...] = (
     INVERTER_SENSORS
     + INVERTER_SETTING_SENSORS
@@ -1168,6 +1232,8 @@ SENSOR_DESCRIPTIONS: tuple[SungrowSensorEntityDescription, ...] = (
     + IHM_SETTING_SENSORS
     + AC22_SENSORS
     + AC22_SETTING_SENSORS
+    + BATTERY_SENSORS
+    + BATTERY_2_SENSORS
 )
 
 #: Inverter registers that depend on a smart meter wired directly to the

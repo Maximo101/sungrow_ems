@@ -45,6 +45,8 @@ from homeassistant.util import dt as dt_util
 from .const import (
     DEFAULT_FAILURE_THRESHOLD,
     DEVICE_NAME_AC22,
+    DEVICE_NAME_BATTERY,
+    DEVICE_NAME_BATTERY_2,
     DEVICE_NAME_IHM,
     DEVICE_NAME_INVERTER,
     DOMAIN,
@@ -92,6 +94,8 @@ _IDENTITY_KEYS: dict[Device, tuple[str, ...]] = {
         "ac22_device_type_code",
         "ac22_firmware_version",
     ),
+    Device.BATTERY: (),
+    Device.BATTERY_2: (),
 }
 
 #: Lifetime monotonic energy counters (``SensorStateClass.TOTAL_INCREASING``).
@@ -113,6 +117,10 @@ LIFETIME_COUNTER_KEYS: frozenset[str] = frozenset(
         "ihm_grid_import_energy",
         "ihm_grid_export_energy",
         "ac22_total_charged_energy",
+        "bat_total_charge",
+        "bat_total_discharge",
+        "bat2_total_charge",
+        "bat2_total_discharge",
     }
 )
 
@@ -178,6 +186,7 @@ class SungrowEmsCoordinator(DataUpdateCoordinator[SungrowEmsData]):
         device: Device,
         scan_interval: float,
         failure_threshold: int = DEFAULT_FAILURE_THRESHOLD,
+        device_id: int | None = None,
     ) -> None:
         super().__init__(
             hass,
@@ -189,6 +198,7 @@ class SungrowEmsCoordinator(DataUpdateCoordinator[SungrowEmsData]):
         )
         self.hub = hub
         self.device = device
+        self.device_id = device_id
         self.failure_threshold = max(1, int(failure_threshold))
         self.blocks: tuple[Block, ...] = blocks_for(device)
         self._block_keys: dict[str, tuple[str, ...]] = {
@@ -304,6 +314,22 @@ class SungrowEmsCoordinator(DataUpdateCoordinator[SungrowEmsData]):
                 else f"0x{AC22_DEVICE_TYPE_CODE:04X}",
                 sw_version=_as_str(values.get("ac22_firmware_version")),
             )
+        if self.device is Device.BATTERY:
+            unit = self.device_id if self.device_id is not None else self.hub.device_id
+            return DeviceInfo(
+                identifiers={self.device_identifier},
+                name=DEVICE_NAME_BATTERY,
+                manufacturer=MANUFACTURER,
+                model=self._model_line(f"SBR Battery (unit {unit})"),
+            )
+        if self.device is Device.BATTERY_2:
+            unit = self.device_id if self.device_id is not None else self.hub.device_id
+            return DeviceInfo(
+                identifiers={self.device_identifier},
+                name=DEVICE_NAME_BATTERY_2,
+                manufacturer=MANUFACTURER,
+                model=self._model_line(f"SBR Battery 2 (unit {unit})"),
+            )
         code = self._raw.get("ihm_device_type_code")
         return DeviceInfo(
             identifiers={self.device_identifier},
@@ -384,7 +410,7 @@ class SungrowEmsCoordinator(DataUpdateCoordinator[SungrowEmsData]):
         now = time.monotonic()
         due = self._due_blocks(now)
         try:
-            result = await self.hub.async_read_blocks(due)
+            result = await self.hub.async_read_blocks(due, device_id=self.device_id)
         except SungrowModbusError as err:
             return self._handle_failure(err)
 
@@ -681,6 +707,8 @@ class SungrowEmsRuntimeData:
     inverter: SungrowEmsCoordinator
     ihm: SungrowEmsCoordinator | None
     ac22: SungrowEmsCoordinator | None = None
+    battery: SungrowEmsCoordinator | None = None
+    battery_2: SungrowEmsCoordinator | None = None
     hubs: list[SungrowModbusHub] = field(default_factory=list)
     derived: DerivedEngine | None = None
     #: Optional free-energy window tracker (None unless enabled in options).
@@ -701,6 +729,10 @@ class SungrowEmsRuntimeData:
             out.append(self.ihm)
         if self.ac22 is not None:
             out.append(self.ac22)
+        if self.battery is not None:
+            out.append(self.battery)
+        if self.battery_2 is not None:
+            out.append(self.battery_2)
         return out
 
     def coordinator_for(self, device: Device) -> SungrowEmsCoordinator | None:
@@ -708,6 +740,10 @@ class SungrowEmsRuntimeData:
             return self.inverter
         if device is Device.IHM:
             return self.ihm
+        if device is Device.BATTERY:
+            return self.battery
+        if device is Device.BATTERY_2:
+            return self.battery_2
         return self.ac22
 
 

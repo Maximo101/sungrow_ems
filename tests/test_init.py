@@ -47,7 +47,7 @@ async def test_setup_creates_all_entities_and_two_devices(
     assert entry.state is ConfigEntryState.LOADED
 
     entities = er.async_entries_for_config_entry(er.async_get(hass), entry.entry_id)
-    assert len(entities) == 234
+    assert len(entities) == 238
     assert {e.domain for e in entities} == {"sensor", "binary_sensor"}
     assert all(e.unique_id.endswith("_ems") for e in entities)
 
@@ -189,11 +189,13 @@ async def test_control_off_never_writes(
     assert set(hass.services.async_services().get(DOMAIN, {})) == {
         "pvoutput_push_now",
         "set_backup_reserve",
+        "set_export_limit",
         "force_charge_start",
         "force_charge_cancel",
         "force_charge_set_power",
         "force_discharge_start",
         "force_discharge_cancel",
+        "planner_reset_profile",
     }
     with pytest.raises(ServiceValidationError):
         await hass.services.async_call(

@@ -44,17 +44,23 @@ import voluptuous as vol
 from .const import (
     AC22_REQUEST_INTERVAL,
     ATTR_CONFIG_ENTRY_ID,
+    ATTR_ENABLED,
     ATTR_METHOD,
     ATTR_PERCENT,
     ATTR_POWER_KW,
+    ATTR_RATIO_PERCENT,
+    ATTR_RESET_CALIBRATION,
     ATTR_TARGET_SOC,
     ATTR_TIMEOUT_MINUTES,
+    ATTR_ZERO_EXPORT,
     CONF_AC22_DEVICE_ID,
     CONF_AC22_ENABLED,
     CONF_AC22_HOST,
     CONF_AC22_PORT,
     CONF_AC22_UNIT,
     CONF_AC22_USE_TLS,
+    CONF_BATTERY_2_UNIT,
+    CONF_BATTERY_UNIT,
     CONF_CONTROL_ALLOW_UNVERIFIED,
     CONF_CONTROL_ENABLED,
     CONF_DISCHARGE_EFFICIENCY,
@@ -82,6 +88,8 @@ from .const import (
     DEFAULT_AC22_SCAN_INTERVAL,
     DEFAULT_AC22_UNIT,
     DEFAULT_AC22_USE_TLS,
+    DEFAULT_BATTERY_2_UNIT,
+    DEFAULT_BATTERY_UNIT,
     DEFAULT_FAILURE_THRESHOLD,
     DEFAULT_FORCE_CHARGE_TIMEOUT,
     DEFAULT_IHM_DEVICE_ID,
@@ -106,8 +114,10 @@ from .const import (
     SERVICE_FORCE_CHARGE_START,
     SERVICE_FORCE_DISCHARGE_CANCEL,
     SERVICE_FORCE_DISCHARGE_START,
+    SERVICE_PLANNER_RESET_PROFILE,
     SERVICE_PVOUTPUT_PUSH_NOW,
     SERVICE_SET_BACKUP_RESERVE,
+    SERVICE_SET_EXPORT_LIMIT,
     UNIQUE_ID_SUFFIX,
     UNSUPPORTED_RETRY_SECONDS,
 )
@@ -181,6 +191,22 @@ _FORCE_SET_POWER_SCHEMA = vol.Schema(
         vol.Required(ATTR_POWER_KW): vol.All(
             vol.Coerce(float), vol.Range(min=0.1, max=50)
         ),
+    }
+)
+_SET_EXPORT_LIMIT_SCHEMA = vol.Schema(
+    {
+        vol.Optional(ATTR_CONFIG_ENTRY_ID): cv.string,
+        vol.Required(ATTR_ENABLED): cv.boolean,
+        vol.Optional(ATTR_RATIO_PERCENT): vol.All(
+            vol.Coerce(float), vol.Range(min=0.0, max=100.0)
+        ),
+        vol.Optional(ATTR_ZERO_EXPORT, default=False): cv.boolean,
+    }
+)
+_PLANNER_RESET_SCHEMA = vol.Schema(
+    {
+        vol.Optional(ATTR_CONFIG_ENTRY_ID): cv.string,
+        vol.Optional(ATTR_RESET_CALIBRATION, default=False): cv.boolean,
     }
 )
 
@@ -377,11 +403,54 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
             direction=Direction.DISCHARGE
         )
 
+    async def _async_set_export_limit(call: ServiceCall) -> None:
+        controller = _controllers(call)[0]
+        await controller.async_set_export_limit(
+            enabled=bool(call.data[ATTR_ENABLED]),
+            ratio_percent=call.data.get(ATTR_RATIO_PERCENT),
+            zero_export=bool(call.data.get(ATTR_ZERO_EXPORT, False)),
+        )
+
+    async def _async_planner_reset_profile(call: ServiceCall) -> None:
+        wanted: str | None = call.data.get(ATTR_CONFIG_ENTRY_ID)
+        found = [
+            entry.runtime_data.planner
+            for entry in hass.config_entries.async_entries(DOMAIN)
+            if entry.state is ConfigEntryState.LOADED
+            and (wanted is None or entry.entry_id == wanted)
+            and entry.runtime_data.planner is not None
+        ]
+        if not found:
+            raise ServiceValidationError(
+                translation_domain=DOMAIN, translation_key="planner_not_enabled"
+            )
+        if len(found) > 1:
+            raise ServiceValidationError(
+                translation_domain=DOMAIN, translation_key="control_ambiguous"
+            )
+        planner = found[0]
+        assert planner is not None
+        await planner.async_reset_profile(
+            reset_calibration=bool(call.data.get(ATTR_RESET_CALIBRATION, False))
+        )
+
     hass.services.async_register(
         DOMAIN,
         SERVICE_SET_BACKUP_RESERVE,
         _async_set_reserve,
         schema=_SET_RESERVE_SCHEMA,
+    )
+    hass.services.async_register(
+        DOMAIN,
+        SERVICE_SET_EXPORT_LIMIT,
+        _async_set_export_limit,
+        schema=_SET_EXPORT_LIMIT_SCHEMA,
+    )
+    hass.services.async_register(
+        DOMAIN,
+        SERVICE_PLANNER_RESET_PROFILE,
+        _async_planner_reset_profile,
+        schema=_PLANNER_RESET_SCHEMA,
     )
     hass.services.async_register(
         DOMAIN,
@@ -568,7 +637,78 @@ async def async_setup_entry(hass: HomeAssistant, entry: SungrowEmsConfigEntry) -
                 ac22.last_exception,
             )
 
-    runtime = SungrowEmsRuntimeData(inverter=inverter, ihm=ihm, ac22=ac22, hubs=hubs)
+    battery: SungrowEmsCoordinator | None = None
+    battery_unit = int(get_option(entry, CONF_BATTERY_UNIT, DEFAULT_BATTERY_UNIT))
+    if battery_unit > 0:
+        # Shares the inverter's WiNet-S socket with its own unit ID: never a
+        # second TCP connection to the WiNet-S.
+        battery = SungrowEmsCoordinator(
+            hass,
+            entry,
+            inverter_hub,
+            device=Device.BATTERY,
+            device_id=battery_unit,
+            scan_interval=float(
+                get_option(
+                    entry, CONF_INVERTER_SCAN_INTERVAL, DEFAULT_INVERTER_SCAN_INTERVAL
+                )
+            ),
+            failure_threshold=failure_threshold,
+        )
+        await battery.async_refresh()
+        if not battery.last_update_success:
+            _LOGGER.warning(
+                "Battery pack (unit %s via %s:%s) did not answer during setup; "
+                "its entities stay unavailable until it does (%s)",
+                battery_unit,
+                data.get(CONF_INVERTER_HOST),
+                data.get(CONF_INVERTER_PORT, DEFAULT_INVERTER_PORT),
+                battery.last_exception,
+            )
+
+    battery_2: SungrowEmsCoordinator | None = None
+    battery_2_unit = int(get_option(entry, CONF_BATTERY_2_UNIT, DEFAULT_BATTERY_2_UNIT))
+    if battery_2_unit > 0:
+        if battery_2_unit == battery_unit:
+            _LOGGER.warning(
+                "Battery pack 2 unit ID (%s) matches Battery pack 1; ignoring duplicate",
+                battery_2_unit,
+            )
+        else:
+            battery_2 = SungrowEmsCoordinator(
+                hass,
+                entry,
+                inverter_hub,
+                device=Device.BATTERY_2,
+                device_id=battery_2_unit,
+                scan_interval=float(
+                    get_option(
+                        entry,
+                        CONF_INVERTER_SCAN_INTERVAL,
+                        DEFAULT_INVERTER_SCAN_INTERVAL,
+                    )
+                ),
+                failure_threshold=failure_threshold,
+            )
+            await battery_2.async_refresh()
+            if not battery_2.last_update_success:
+                _LOGGER.warning(
+                    "Battery pack 2 (unit %s via %s:%s) did not answer during setup; "
+                    "its entities stay unavailable until it does (%s)",
+                    battery_2_unit,
+                    data.get(CONF_INVERTER_HOST),
+                    data.get(CONF_INVERTER_PORT, DEFAULT_INVERTER_PORT),
+                    battery_2.last_exception,
+                )
+
+    runtime = SungrowEmsRuntimeData(
+        inverter=inverter,
+        ihm=ihm,
+        ac22=ac22,
+        battery=battery,
+        battery_2=battery_2,
+        hubs=hubs,
+    )
     runtime.derived = DerivedEngine(hass, entry, inverter, ihm, ac22=ac22)
     entry.runtime_data = runtime
     entry.async_on_unload(runtime.derived.async_start())
@@ -636,6 +776,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: SungrowEmsConfigEntry) -
         await runtime.controller.async_setup()
         controllers.append(runtime.controller)
     _remove_stale_control_entities(hass, entry, runtime)
+    _remove_stale_battery_entities(hass, entry, runtime)
 
     async def _async_on_stop(_event: Event) -> None:
         # Entries are not unloaded on shutdown. End a forced charge first
@@ -703,10 +844,27 @@ async def async_migrate_entry(
 #: (platform, key) of every control entity.
 _CONTROL_ENTITIES: tuple[tuple[str, str], ...] = (
     ("number", "backup_reserve_soc_control"),
+    ("number", "export_limit_ratio_control"),
     ("number", "ac22_charge_current_control"),
+    ("select", "export_limit_mode_control"),
     ("select", "ihm_ems_mode_control"),
     ("select", "ihm_charger_mode_control"),
+    ("select", "ac22_phase_mode_control"),
+    ("select", "ac22_start_mode_control"),
+    ("select", "ac22_start_on_plug_in_control"),
     ("sensor", "force_charge_state"),
+)
+
+_BATTERY_PACK_ENTITIES: tuple[tuple[str, str], ...] = (
+    ("sensor", "bat_voltage"),
+    ("sensor", "bat_current"),
+    ("sensor", "bat_temperature"),
+    ("sensor", "bat_soc"),
+    ("sensor", "bat_soh"),
+    ("sensor", "bat_total_charge"),
+    ("sensor", "bat_total_discharge"),
+    ("sensor", "battery_last_poll"),
+    ("binary_sensor", "battery_connection"),
 )
 
 
@@ -718,9 +876,19 @@ def _remove_stale_control_entities(
     controller = runtime.controller
     keep: set[str] = set()
     if controller is not None:
-        keep = {"backup_reserve_soc_control", "force_charge_state"}
+        keep = {
+            "backup_reserve_soc_control",
+            "export_limit_ratio_control",
+            "export_limit_mode_control",
+            "force_charge_state",
+        }
         if controller.has_ac22:
             keep.add("ac22_charge_current_control")
+        if runtime.ac22 is not None:
+            keep |= {
+                "ac22_start_mode_control",
+                "ac22_start_on_plug_in_control",
+            }
         if runtime.ihm is not None:
             keep |= {"ihm_ems_mode_control", "ihm_charger_mode_control"}
     registry = er.async_get(hass)
@@ -732,6 +900,40 @@ def _remove_stale_control_entities(
         )
         if entity_id is not None:
             registry.async_remove(entity_id)
+
+
+_BATTERY_2_PACK_ENTITIES: tuple[tuple[str, str], ...] = (
+    ("sensor", "bat2_voltage"),
+    ("sensor", "bat2_current"),
+    ("sensor", "bat2_temperature"),
+    ("sensor", "bat2_soc"),
+    ("sensor", "bat2_soh"),
+    ("sensor", "bat2_total_charge"),
+    ("sensor", "bat2_total_discharge"),
+    ("sensor", "battery_2_last_poll"),
+    ("binary_sensor", "battery_2_connection"),
+)
+
+
+def _remove_stale_battery_entities(
+    hass: HomeAssistant, entry: SungrowEmsConfigEntry, runtime: SungrowEmsRuntimeData
+) -> None:
+    """Drop battery-pack entities when battery_unit / battery_2_unit are off (0)."""
+    registry = er.async_get(hass)
+    if runtime.battery is None:
+        for platform, key in _BATTERY_PACK_ENTITIES:
+            entity_id = registry.async_get_entity_id(
+                platform, DOMAIN, f"{entry.entry_id}_{key}{UNIQUE_ID_SUFFIX}"
+            )
+            if entity_id is not None:
+                registry.async_remove(entity_id)
+    if runtime.battery_2 is None:
+        for platform, key in _BATTERY_2_PACK_ENTITIES:
+            entity_id = registry.async_get_entity_id(
+                platform, DOMAIN, f"{entry.entry_id}_{key}{UNIQUE_ID_SUFFIX}"
+            )
+            if entity_id is not None:
+                registry.async_remove(entity_id)
 
 
 def _enable_three_phase_entities_once(

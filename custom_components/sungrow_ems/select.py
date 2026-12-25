@@ -30,11 +30,19 @@ from .controller import SungrowController
 from .coordinator import SungrowEmsConfigEntry, SungrowEmsCoordinator
 from .entity import SungrowEmsEntity
 from .profiles import IHM_APP_EMS_MODES, IHM_EV_CHARGER_MODES
+from .registers import AC22_ON_OFF, AC22_START_MODES
 
 PARALLEL_UPDATES = 1
 
 EMS_MODE_KEY = "ihm_ems_mode_control"
 EV_CHARGER_MODE_KEY = "ihm_charger_mode_control"
+EXPORT_LIMIT_MODE_KEY = "export_limit_mode_control"
+AC22_START_MODE_KEY = "ac22_start_mode_control"
+AC22_START_ON_PLUG_IN_KEY = "ac22_start_on_plug_in_control"
+
+EXPORT_OPT_DISABLED = "Disabled"
+EXPORT_OPT_ENABLED = "Enabled (limit)"
+EXPORT_OPT_ZERO = "Zero export"
 
 
 async def async_setup_entry(
@@ -44,32 +52,136 @@ async def async_setup_entry(
 ) -> None:
     runtime = entry.runtime_data
     controller = runtime.controller
-    if controller is None or runtime.ihm is None:
+    if controller is None:
         return
-    async_add_entities(
-        [
-            CodeSelect(
-                runtime.ihm,
-                controller,
-                key=EMS_MODE_KEY,
-                name="Energy management mode",
-                read_key="ihm_ems_mode",
-                write_key="ihm_ems_mode",
-                labels=IHM_APP_EMS_MODES,
-                icon="mdi:home-lightning-bolt",
-            ),
-            CodeSelect(
-                runtime.ihm,
-                controller,
-                key=EV_CHARGER_MODE_KEY,
-                name="EV charger mode",
-                read_key="ihm_charger_mode",
-                write_key="ihm_charger_mode",
-                labels=IHM_EV_CHARGER_MODES,
-                icon="mdi:ev-station",
-            ),
+    entities: list[SelectEntity] = [
+        ExportLimitSelect(runtime.ihm or runtime.inverter, controller),
+    ]
+    if runtime.ihm is not None:
+        entities.extend(
+            [
+                CodeSelect(
+                    runtime.ihm,
+                    controller,
+                    key=EMS_MODE_KEY,
+                    name="Energy management mode",
+                    read_key="ihm_ems_mode",
+                    write_key="ihm_ems_mode",
+                    labels=IHM_APP_EMS_MODES,
+                    icon="mdi:home-lightning-bolt",
+                ),
+                CodeSelect(
+                    runtime.ihm,
+                    controller,
+                    key=EV_CHARGER_MODE_KEY,
+                    name="EV charger mode",
+                    read_key="ihm_charger_mode",
+                    write_key="ihm_charger_mode",
+                    labels=IHM_EV_CHARGER_MODES,
+                    icon="mdi:ev-station",
+                ),
+            ]
+        )
+    if runtime.ac22 is not None:
+        entities.extend(
+            [
+                CodeSelect(
+                    runtime.ac22,
+                    controller,
+                    key=AC22_START_MODE_KEY,
+                    name="EV start mode",
+                    read_key="ac22_start_mode",
+                    write_key="ac22_start_mode",
+                    labels=AC22_START_MODES,
+                    icon="mdi:ev-station",
+                ),
+                CodeSelect(
+                    runtime.ac22,
+                    controller,
+                    key=AC22_START_ON_PLUG_IN_KEY,
+                    name="EV start on plug-in",
+                    read_key="ac22_start_on_plug_in",
+                    write_key="ac22_start_on_plug_in",
+                    labels=AC22_ON_OFF,
+                    icon="mdi:ev-plug-type2",
+                ),
+            ]
+        )
+    async_add_entities(entities)
+
+
+class ExportLimitSelect(SungrowEmsEntity, SelectEntity):
+    """Guarded export limitation / zero-export selector (iHM 8028 or inverter 13087)."""
+
+    _attr_entity_category = EntityCategory.CONFIG
+    _attr_icon = "mdi:transmission-tower-export"
+
+    def __init__(
+        self, coordinator: SungrowEmsCoordinator, controller: SungrowController
+    ) -> None:
+        super().__init__(coordinator, EXPORT_LIMIT_MODE_KEY, "Export limitation")
+        self._attr_options = [
+            EXPORT_OPT_DISABLED,
+            EXPORT_OPT_ENABLED,
+            EXPORT_OPT_ZERO,
         ]
-    )
+        self._controller = controller
+        self._enable_key = (
+            "ihm_feed_in_limitation"
+            if controller.has_ihm
+            else "mb_export_power_limitation"
+        )
+        self._ratio_key = (
+            "ihm_feed_in_limitation_ratio"
+            if controller.has_ihm
+            else "mb_feed_in_limitation_ratio"
+        )
+
+    @property
+    def current_option(self) -> str | None:
+        data = self.coordinator.data
+        if data is None:
+            return None
+        raw = data.raw.get(self._enable_key)
+        if raw is None:
+            return None
+        if raw in (0, 0x55):
+            return EXPORT_OPT_DISABLED
+        if raw in (1, 0xAA):
+            ratio = data.get_float(self._ratio_key)
+            if ratio is not None and ratio <= 0.0:
+                return EXPORT_OPT_ZERO
+            return EXPORT_OPT_ENABLED
+        return None
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        data = self.coordinator.data
+        raw = data.raw.get(self._enable_key) if data is not None else None
+        ratio = data.get_float(self._ratio_key) if data is not None else None
+        return {
+            "raw_code": raw,
+            "raw_hex": f"0x{raw:02X}" if raw is not None else None,
+            "ratio_percent": ratio,
+        }
+
+    async def async_select_option(self, option: str) -> None:
+        if option == EXPORT_OPT_DISABLED:
+            await self._controller.async_set_export_limit(enabled=False)
+        elif option == EXPORT_OPT_ENABLED:
+            await self._controller.async_set_export_limit(
+                enabled=True, zero_export=False
+            )
+        elif option == EXPORT_OPT_ZERO:
+            await self._controller.async_set_export_limit(
+                enabled=True, zero_export=True
+            )
+        else:
+            raise ServiceValidationError(
+                translation_domain=DOMAIN,
+                translation_key="write_refused",
+                translation_placeholders={"error": f"unknown option {option}"},
+            )
 
 
 class CodeSelect(SungrowEmsEntity, SelectEntity):

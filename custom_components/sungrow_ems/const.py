@@ -21,17 +21,22 @@ UNIQUE_ID_SUFFIX: Final = "_ems"
 DEVICE_NAME_INVERTER: Final = "Inverter"
 DEVICE_NAME_IHM: Final = "iHM"
 DEVICE_NAME_AC22: Final = "AC22E-01"
+DEVICE_NAME_BATTERY: Final = "Battery"
+DEVICE_NAME_BATTERY_2: Final = "Battery 2"
 
 #: Entity ID prefix per device. Entity IDs are set from these rather than
 #: derived from the device name, so they stay
 #: ``sensor.sungrow_ems_inverter_*`` / ``sensor.sungrow_ems_ihomemanager_*`` /
-#: ``sensor.sungrow_ems_ev_charger_*``
+#: ``sensor.sungrow_ems_ev_charger_*`` / ``sensor.sungrow_ems_battery_*`` /
+#: ``sensor.sungrow_ems_battery_2_*``
 #: (as in every earlier version) whatever the devices are called and
 #: whichever area they are in. Existing installs keep the entity IDs stored
 #: in the entity registry in any case.
 ENTITY_ID_PREFIX_INVERTER: Final = "sungrow_ems_inverter"
 ENTITY_ID_PREFIX_IHM: Final = "sungrow_ems_ihomemanager"
 ENTITY_ID_PREFIX_AC22: Final = "sungrow_ems_ev_charger"
+ENTITY_ID_PREFIX_BATTERY: Final = "sungrow_ems_battery"
+ENTITY_ID_PREFIX_BATTERY_2: Final = "sungrow_ems_battery_2"
 
 #: Platforms set up by __init__.py. NUMBER and SELECT only create entities
 #: when "Enable control" is on in the options; otherwise they add nothing and
@@ -88,6 +93,12 @@ CONF_RETRIES: Final = "retries"
 CONF_IHM_REQUEST_INTERVAL: Final = "ihm_request_interval"
 CONF_FAILURE_THRESHOLD: Final = "failure_threshold"
 CONF_BATTERY_CAPACITY: Final = "battery_capacity"
+#: Optional Modbus unit ID of an SBR battery stack behind the inverter's
+#: WiNet-S socket (typically 2). 0 = disabled. Never opens a second connection.
+CONF_BATTERY_UNIT: Final = "battery_unit"
+DEFAULT_BATTERY_UNIT: Final = 0
+CONF_BATTERY_2_UNIT: Final = "battery_2_unit"
+DEFAULT_BATTERY_2_UNIT: Final = 0
 #: Retired in 0.2.0 (config entry 1.4): removed from stored options.
 CONF_DISCHARGE_EFFICIENCY: Final = "discharge_efficiency"
 CONF_SPIKE_MAX_JUMP: Final = "spike_max_jump"
@@ -261,16 +272,22 @@ MIN_FORCE_CHARGE_TIMEOUT: Final = 10
 MAX_FORCE_CHARGE_TIMEOUT: Final = 720
 
 SERVICE_SET_BACKUP_RESERVE: Final = "set_backup_reserve"
+SERVICE_SET_EXPORT_LIMIT: Final = "set_export_limit"
 SERVICE_FORCE_CHARGE_START: Final = "force_charge_start"
 SERVICE_FORCE_CHARGE_CANCEL: Final = "force_charge_cancel"
 SERVICE_FORCE_CHARGE_SET_POWER: Final = "force_charge_set_power"
 SERVICE_FORCE_DISCHARGE_START: Final = "force_discharge_start"
 SERVICE_FORCE_DISCHARGE_CANCEL: Final = "force_discharge_cancel"
+SERVICE_PLANNER_RESET_PROFILE: Final = "planner_reset_profile"
 ATTR_PERCENT: Final = "percent"
+ATTR_ENABLED: Final = "enabled"
+ATTR_RATIO_PERCENT: Final = "ratio_percent"
+ATTR_ZERO_EXPORT: Final = "zero_export"
 ATTR_TARGET_SOC: Final = "target_soc"
 ATTR_POWER_KW: Final = "power_kw"
 ATTR_TIMEOUT_MINUTES: Final = "timeout_minutes"
 ATTR_METHOD: Final = "method"
+ATTR_RESET_CALIBRATION: Final = "reset_calibration"
 
 #: Entry data flag: phase B/C sensors were enabled once for a three-phase
 #: inverter (re-disabling them afterwards is respected).
@@ -317,6 +334,8 @@ CONF_PRICING_FIT_PEAK_START: Final = "pricing_fit_peak_start"
 CONF_PRICING_FIT_PEAK_END: Final = "pricing_fit_peak_end"
 CONF_PRICING_FIT_PEAK_RATE: Final = "pricing_fit_peak_rate"
 CONF_PRICING_FIT_PEAK_CAP: Final = "pricing_fit_peak_cap"
+CONF_PRICING_IMPORT_PRICE_ENTITY: Final = "pricing_import_price_entity"
+CONF_PRICING_FIT_ENTITY: Final = "pricing_fit_entity"
 
 DEFAULT_PRICING_DAILY_SUPPLY: Final = 0.0
 DEFAULT_PRICING_SHOULDER_RATE: Final = 0.30
@@ -337,6 +356,7 @@ DEFAULT_PRICING_FIT_PEAK_END: Final = "00:00:00"
 DEFAULT_PRICING_FIT_PEAK_RATE: Final = 0.0
 DEFAULT_PRICING_FIT_PEAK_CAP: Final = 0.0
 
+MIN_PRICING_RATE: Final = -50.0
 MAX_PRICING_RATE: Final = 50.0
 MAX_PRICING_DAILY_SUPPLY: Final = 100.0
 MAX_PRICING_CAP: Final = 500.0
@@ -353,6 +373,7 @@ CONF_PLANNER_LEARNING_DAYS: Final = "planner_learning_days"
 CONF_PLANNER_WEEKEND_SPLIT: Final = "planner_weekend_split"
 CONF_PLANNER_FORECAST_TODAY: Final = "planner_forecast_today"
 CONF_PLANNER_FORECAST_TOMORROW: Final = "planner_forecast_tomorrow"
+CONF_PLANNER_FORECAST_REMAINING_TODAY: Final = "planner_forecast_remaining_today"
 CONF_PLANNER_LOW_SOLAR_KWH: Final = "planner_low_solar_kwh"
 CONF_PLANNER_CALIBRATION_ENABLED: Final = "planner_calibration_enabled"
 

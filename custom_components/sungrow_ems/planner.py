@@ -38,6 +38,7 @@ from .const import (
     CONF_FREE_ENERGY_START,
     CONF_PLANNER_CALIBRATION_ENABLED,
     CONF_PLANNER_FALLBACK_LOAD_KW,
+    CONF_PLANNER_FORECAST_REMAINING_TODAY,
     CONF_PLANNER_FORECAST_TODAY,
     CONF_PLANNER_FORECAST_TOMORROW,
     CONF_PLANNER_LEARNING_DAYS,
@@ -130,6 +131,7 @@ class PlannerSettings:
     forecast_tomorrow_entity: str | None
     low_solar_kwh: float
     calibration_enabled: bool
+    forecast_remaining_today_entity: str | None = None
 
     @classmethod
     def from_options(cls, options: Mapping[str, Any]) -> PlannerSettings:
@@ -177,6 +179,9 @@ class PlannerSettings:
             ),
             forecast_tomorrow_entity=_clean_entity_id(
                 options.get(CONF_PLANNER_FORECAST_TOMORROW)
+            ),
+            forecast_remaining_today_entity=_clean_entity_id(
+                options.get(CONF_PLANNER_FORECAST_REMAINING_TODAY)
             ),
             low_solar_kwh=_clamp(
                 float(
@@ -649,6 +654,7 @@ def compute_planner_metrics(
     backup_reserve_soc: float | None,
     safety_buffer_soc: float,
     soh: float | None = None,
+    remaining_solar_kwh: float | None = None,
 ) -> PlannerMetrics:
     """Compute Required overnight SoC, Exportable surplus and Sunrise SoC.
 
@@ -687,7 +693,11 @@ def compute_planner_metrics(
         else (_clamp(min_soc, 0.0, effective_max) if min_soc is not None else 0.0)
     )
     usable_cap = energy.usable_capacity
-    load_soc_pct = (max(0.0, predicted_load_kwh) / usable_cap) * 100.0
+    credit_kwh = (
+        max(0.0, remaining_solar_kwh) if remaining_solar_kwh is not None else 0.0
+    )
+    net_load_kwh = max(0.0, max(0.0, predicted_load_kwh) - credit_kwh)
+    load_soc_pct = (net_load_kwh / usable_cap) * 100.0
     floor_soc = min(effective_max, effective_reserve + safety_buffer_soc)
     required_soc = _clamp(floor_soc + load_soc_pct, floor_soc, effective_max)
     surplus_soc = max(0.0, _clamp(soc, 0.0, 100.0) - required_soc)
@@ -751,8 +761,10 @@ class BatteryPlanner:
         self.refill: RefillTarget | None = None
         self.raw_forecast_today_kwh: float | None = None
         self.raw_forecast_tomorrow_kwh: float | None = None
+        self.raw_forecast_remaining_today_kwh: float | None = None
         self.calibrated_forecast_today_kwh: float | None = None
         self.calibrated_forecast_tomorrow_kwh: float | None = None
+        self.calibrated_forecast_remaining_today_kwh: float | None = None
 
         # Current clock-hour integration accumulator.
         self._bucket_date: date | None = None
@@ -793,6 +805,20 @@ class BatteryPlanner:
     def _schedule_save(self) -> None:
         self.hass.async_create_task(self.async_save())
 
+    async def async_reset_profile(self, *, reset_calibration: bool = False) -> None:
+        """Clear learned hourly load buckets (and optionally solar calibration)."""
+        self.profile = HourlyLoadProfile()
+        if reset_calibration:
+            self.calibrator = SolarCalibrator()
+        self._bucket_date = None
+        self._bucket_hour = None
+        self._bucket_kwh = 0.0
+        self._bucket_seconds = 0.0
+        self._last_sample_at = None
+        self._last_house_kw = None
+        self._update()
+        await self.async_save()
+
     @callback
     def async_start(self) -> CALLBACK_TYPE:
         """Subscribe to derived/coordinator updates, forecast entities and clock."""
@@ -809,6 +835,7 @@ class BatteryPlanner:
             for eid in (
                 self.settings.forecast_today_entity,
                 self.settings.forecast_tomorrow_entity,
+                self.settings.forecast_remaining_today_entity,
             )
             if eid
         ]
@@ -990,8 +1017,12 @@ class BatteryPlanner:
         raw_tomorrow = read_forecast_entity_kwh(
             self.hass, self.settings.forecast_tomorrow_entity
         )
+        raw_remaining = read_forecast_entity_kwh(
+            self.hass, self.settings.forecast_remaining_today_entity
+        )
         self.raw_forecast_today_kwh = raw_today
         self.raw_forecast_tomorrow_kwh = raw_tomorrow
+        self.raw_forecast_remaining_today_kwh = raw_remaining
 
         if self.calibrator.observe(
             local_now,
@@ -1007,8 +1038,12 @@ class BatteryPlanner:
         cal_tomorrow = self.calibrator.apply(
             raw_tomorrow, enabled=self.settings.calibration_enabled
         )
+        cal_remaining = self.calibrator.apply(
+            raw_remaining, enabled=self.settings.calibration_enabled
+        )
         self.calibrated_forecast_today_kwh = cal_today
         self.calibrated_forecast_tomorrow_kwh = cal_tomorrow
+        self.calibrated_forecast_remaining_today_kwh = cal_remaining
 
         free_start, free_source = resolve_free_window_start(self.entry.options)
         self.refill = resolve_next_refill(
@@ -1037,6 +1072,7 @@ class BatteryPlanner:
             backup_reserve_soc=reserve_soc,
             safety_buffer_soc=self.settings.safety_buffer_soc,
             soh=soh,
+            remaining_solar_kwh=cal_remaining,
         )
 
         if dirty:
@@ -1073,6 +1109,7 @@ class BatteryPlanner:
             "battery_soh": (metrics.battery_soh if metrics is not None else None),
             "forecast_today_kwh": self.calibrated_forecast_today_kwh,
             "forecast_tomorrow_kwh": self.calibrated_forecast_tomorrow_kwh,
+            "forecast_remaining_today_kwh": self.calibrated_forecast_remaining_today_kwh,
             "calibration_enabled": self.settings.calibration_enabled,
             "calibration_ratio": (
                 round(self.calibrator.ratio, 3) if self.calibrator.samples > 0 else None
@@ -1091,6 +1128,9 @@ class BatteryPlanner:
                 "forecast_today_configured": bool(self.settings.forecast_today_entity),
                 "forecast_tomorrow_configured": bool(
                     self.settings.forecast_tomorrow_entity
+                ),
+                "forecast_remaining_today_configured": bool(
+                    self.settings.forecast_remaining_today_entity
                 ),
                 "low_solar_kwh": self.settings.low_solar_kwh,
                 "calibration_enabled": self.settings.calibration_enabled,

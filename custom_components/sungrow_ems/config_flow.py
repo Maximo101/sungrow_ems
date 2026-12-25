@@ -45,7 +45,9 @@ from .const import (
     CONF_AC22_PORT,
     CONF_AC22_UNIT,
     CONF_AC22_USE_TLS,
+    CONF_BATTERY_2_UNIT,
     CONF_BATTERY_CAPACITY,
+    CONF_BATTERY_UNIT,
     CONF_CONTROL_ALLOW_UNVERIFIED,
     CONF_CONTROL_ENABLED,
     CONF_FAILURE_THRESHOLD,
@@ -67,6 +69,7 @@ from .const import (
     CONF_PLANNER_CALIBRATION_ENABLED,
     CONF_PLANNER_ENABLED,
     CONF_PLANNER_FALLBACK_LOAD_KW,
+    CONF_PLANNER_FORECAST_REMAINING_TODAY,
     CONF_PLANNER_FORECAST_TODAY,
     CONF_PLANNER_FORECAST_TOMORROW,
     CONF_PLANNER_LEARNING_DAYS,
@@ -77,10 +80,12 @@ from .const import (
     CONF_PRICING_DAILY_SUPPLY,
     CONF_PRICING_ENABLED,
     CONF_PRICING_FIT_DEFAULT,
+    CONF_PRICING_FIT_ENTITY,
     CONF_PRICING_FIT_PEAK_CAP,
     CONF_PRICING_FIT_PEAK_END,
     CONF_PRICING_FIT_PEAK_RATE,
     CONF_PRICING_FIT_PEAK_START,
+    CONF_PRICING_IMPORT_PRICE_ENTITY,
     CONF_PRICING_OFFPEAK_END,
     CONF_PRICING_OFFPEAK_RATE,
     CONF_PRICING_OFFPEAK_START,
@@ -112,7 +117,9 @@ from .const import (
     DEFAULT_AC22_PORT,
     DEFAULT_AC22_UNIT,
     DEFAULT_AC22_USE_TLS,
+    DEFAULT_BATTERY_2_UNIT,
     DEFAULT_BATTERY_CAPACITY_OPTION,
+    DEFAULT_BATTERY_UNIT,
     DEFAULT_FAILURE_THRESHOLD,
     DEFAULT_FORCE_CHARGE_TIMEOUT,
     DEFAULT_FREE_ENERGY_CAP,
@@ -183,6 +190,7 @@ from .const import (
     MIN_PLANNER_FALLBACK_LOAD_KW,
     MIN_PLANNER_LEARNING_DAYS,
     MIN_PLANNER_SAFETY_BUFFER_SOC,
+    MIN_PRICING_RATE,
     MIN_SCAN_INTERVAL,
     MIN_SPIKE_REBASELINE_COUNT,
     MIN_TIMEOUT,
@@ -972,6 +980,8 @@ class SungrowEmsOptionsFlow(_PVOutputSteps, OptionsFlowWithReload):
                 vol.Required(CONF_BATTERY_CAPACITY): _number(
                     0, MAX_BATTERY_CAPACITY, 0.01, "kWh"
                 ),
+                vol.Required(CONF_BATTERY_UNIT): _number(0, 247, 1),
+                vol.Required(CONF_BATTERY_2_UNIT): _number(0, 247, 1),
                 vol.Required(CONF_SPIKE_MAX_JUMP): _number(1, 1000, 1, "kWh"),
                 vol.Required(CONF_SPIKE_MAX_DAILY): _number(10, 2000, 1, "kWh"),
                 vol.Required(CONF_SPIKE_REBASELINE_COUNT): _number(
@@ -1182,11 +1192,21 @@ class SungrowEmsOptionsFlow(_PVOutputSteps, OptionsFlowWithReload):
                     )
                 ),
             }
+            for key in (CONF_PRICING_IMPORT_PRICE_ENTITY, CONF_PRICING_FIT_ENTITY):
+                raw = user_input.get(key)
+                if raw is not None and str(raw).strip():
+                    self._pricing[key] = str(raw).strip()
             return await self._async_after_pricing()
 
         currency = self.hass.config.currency or "$"
         rate_unit = f"{currency}/kWh"
         day_unit = f"{currency}/day"
+        stored_pricing = {
+            k: v
+            for k, v in pricing_options(self.config_entry.options).items()
+            if k not in (CONF_PRICING_IMPORT_PRICE_ENTITY, CONF_PRICING_FIT_ENTITY)
+            or (isinstance(v, str) and v.strip())
+        }
         current = {
             CONF_PRICING_DAILY_SUPPLY: DEFAULT_PRICING_DAILY_SUPPLY,
             CONF_PRICING_SHOULDER_RATE: DEFAULT_PRICING_SHOULDER_RATE,
@@ -1206,42 +1226,48 @@ class SungrowEmsOptionsFlow(_PVOutputSteps, OptionsFlowWithReload):
             CONF_PRICING_FIT_PEAK_END: DEFAULT_PRICING_FIT_PEAK_END,
             CONF_PRICING_FIT_PEAK_RATE: DEFAULT_PRICING_FIT_PEAK_RATE,
             CONF_PRICING_FIT_PEAK_CAP: DEFAULT_PRICING_FIT_PEAK_CAP,
-            **pricing_options(self.config_entry.options),
+            **stored_pricing,
         }
         schema = vol.Schema(
             {
                 vol.Required(CONF_PRICING_DAILY_SUPPLY): _number(
                     0, MAX_PRICING_DAILY_SUPPLY, "any", day_unit
                 ),
+                vol.Optional(CONF_PRICING_IMPORT_PRICE_ENTITY): EntitySelector(
+                    EntitySelectorConfig(domain="sensor")
+                ),
+                vol.Optional(CONF_PRICING_FIT_ENTITY): EntitySelector(
+                    EntitySelectorConfig(domain="sensor")
+                ),
                 vol.Required(CONF_PRICING_SHOULDER_RATE): _number(
-                    0, MAX_PRICING_RATE, "any", rate_unit
+                    MIN_PRICING_RATE, MAX_PRICING_RATE, "any", rate_unit
                 ),
                 vol.Required(CONF_PRICING_PEAK_START): TimeSelector(),
                 vol.Required(CONF_PRICING_PEAK_END): TimeSelector(),
                 vol.Required(CONF_PRICING_PEAK_RATE): _number(
-                    0, MAX_PRICING_RATE, "any", rate_unit
+                    MIN_PRICING_RATE, MAX_PRICING_RATE, "any", rate_unit
                 ),
                 vol.Required(CONF_PRICING_PEAK_WEEKDAYS_ONLY): BooleanSelector(),
                 vol.Required(CONF_PRICING_OFFPEAK_START): TimeSelector(),
                 vol.Required(CONF_PRICING_OFFPEAK_END): TimeSelector(),
                 vol.Required(CONF_PRICING_OFFPEAK_RATE): _number(
-                    0, MAX_PRICING_RATE, "any", rate_unit
+                    MIN_PRICING_RATE, MAX_PRICING_RATE, "any", rate_unit
                 ),
                 vol.Required(CONF_PRICING_SPECIAL_START): TimeSelector(),
                 vol.Required(CONF_PRICING_SPECIAL_END): TimeSelector(),
                 vol.Required(CONF_PRICING_SPECIAL_RATE): _number(
-                    0, MAX_PRICING_RATE, "any", rate_unit
+                    MIN_PRICING_RATE, MAX_PRICING_RATE, "any", rate_unit
                 ),
                 vol.Required(CONF_PRICING_SPECIAL_CAP): _number(
                     0, MAX_PRICING_CAP, 0.5, "kWh"
                 ),
                 vol.Required(CONF_PRICING_FIT_DEFAULT): _number(
-                    0, MAX_PRICING_RATE, "any", rate_unit
+                    MIN_PRICING_RATE, MAX_PRICING_RATE, "any", rate_unit
                 ),
                 vol.Required(CONF_PRICING_FIT_PEAK_START): TimeSelector(),
                 vol.Required(CONF_PRICING_FIT_PEAK_END): TimeSelector(),
                 vol.Required(CONF_PRICING_FIT_PEAK_RATE): _number(
-                    0, MAX_PRICING_RATE, "any", rate_unit
+                    MIN_PRICING_RATE, MAX_PRICING_RATE, "any", rate_unit
                 ),
                 vol.Required(CONF_PRICING_FIT_PEAK_CAP): _number(
                     0, MAX_PRICING_CAP, 0.5, "kWh"
@@ -1308,7 +1334,11 @@ class SungrowEmsOptionsFlow(_PVOutputSteps, OptionsFlowWithReload):
                     )
                 ),
             }
-            for key in (CONF_PLANNER_FORECAST_TODAY, CONF_PLANNER_FORECAST_TOMORROW):
+            for key in (
+                CONF_PLANNER_FORECAST_TODAY,
+                CONF_PLANNER_FORECAST_TOMORROW,
+                CONF_PLANNER_FORECAST_REMAINING_TODAY,
+            ):
                 raw = user_input.get(key)
                 if raw is not None and str(raw).strip():
                     planner_data[key] = str(raw).strip()
@@ -1318,7 +1348,12 @@ class SungrowEmsOptionsFlow(_PVOutputSteps, OptionsFlowWithReload):
         stored = {
             k: v
             for k, v in planner_options(self.config_entry.options).items()
-            if k not in (CONF_PLANNER_FORECAST_TODAY, CONF_PLANNER_FORECAST_TOMORROW)
+            if k
+            not in (
+                CONF_PLANNER_FORECAST_TODAY,
+                CONF_PLANNER_FORECAST_TOMORROW,
+                CONF_PLANNER_FORECAST_REMAINING_TODAY,
+            )
             or (isinstance(v, str) and v.strip())
         }
         current = {
@@ -1357,6 +1392,9 @@ class SungrowEmsOptionsFlow(_PVOutputSteps, OptionsFlowWithReload):
                     EntitySelectorConfig(domain="sensor")
                 ),
                 vol.Optional(CONF_PLANNER_FORECAST_TOMORROW): EntitySelector(
+                    EntitySelectorConfig(domain="sensor")
+                ),
+                vol.Optional(CONF_PLANNER_FORECAST_REMAINING_TODAY): EntitySelector(
                     EntitySelectorConfig(domain="sensor")
                 ),
                 vol.Required(CONF_PLANNER_LOW_SOLAR_KWH): _number(
@@ -1447,6 +1485,8 @@ PRICING_OPTION_KEYS: tuple[str, ...] = (
     CONF_PRICING_FIT_PEAK_END,
     CONF_PRICING_FIT_PEAK_RATE,
     CONF_PRICING_FIT_PEAK_CAP,
+    CONF_PRICING_IMPORT_PRICE_ENTITY,
+    CONF_PRICING_FIT_ENTITY,
 )
 
 
@@ -1464,6 +1504,7 @@ PLANNER_OPTION_KEYS: tuple[str, ...] = (
     CONF_PLANNER_WEEKEND_SPLIT,
     CONF_PLANNER_FORECAST_TODAY,
     CONF_PLANNER_FORECAST_TOMORROW,
+    CONF_PLANNER_FORECAST_REMAINING_TODAY,
     CONF_PLANNER_LOW_SOLAR_KWH,
     CONF_PLANNER_CALIBRATION_ENABLED,
 )
@@ -1482,6 +1523,8 @@ _OPTION_DEFAULTS: dict[str, Any] = {
     CONF_IHM_REQUEST_INTERVAL: DEFAULT_IHM_REQUEST_INTERVAL,
     CONF_FAILURE_THRESHOLD: DEFAULT_FAILURE_THRESHOLD,
     CONF_BATTERY_CAPACITY: DEFAULT_BATTERY_CAPACITY_OPTION,
+    CONF_BATTERY_UNIT: DEFAULT_BATTERY_UNIT,
+    CONF_BATTERY_2_UNIT: DEFAULT_BATTERY_2_UNIT,
     CONF_SPIKE_MAX_JUMP: DEFAULT_SPIKE_MAX_JUMP,
     CONF_SPIKE_MAX_DAILY: DEFAULT_SPIKE_MAX_DAILY,
     CONF_SPIKE_REBASELINE_COUNT: DEFAULT_SPIKE_REBASELINE_COUNT,
@@ -1492,6 +1535,8 @@ _OPTION_INTS = (
     CONF_IHM_SCAN_INTERVAL,
     CONF_RETRIES,
     CONF_FAILURE_THRESHOLD,
+    CONF_BATTERY_UNIT,
+    CONF_BATTERY_2_UNIT,
     CONF_SPIKE_REBASELINE_COUNT,
 )
 

@@ -13,8 +13,11 @@ from .const import (
     CONF_AC22_HOST,
     CONF_IHM_HOST,
     CONF_INVERTER_HOST,
+    CONF_PLANNER_FORECAST_REMAINING_TODAY,
     CONF_PLANNER_FORECAST_TODAY,
     CONF_PLANNER_FORECAST_TOMORROW,
+    CONF_PRICING_FIT_ENTITY,
+    CONF_PRICING_IMPORT_PRICE_ENTITY,
     CONF_PVOUTPUT_API_KEY,
     CONF_PVOUTPUT_SYSTEM_ID,
     DOMAIN,
@@ -33,6 +36,9 @@ TO_REDACT = {
     CONF_PVOUTPUT_SYSTEM_ID,
     CONF_PLANNER_FORECAST_TODAY,
     CONF_PLANNER_FORECAST_TOMORROW,
+    CONF_PLANNER_FORECAST_REMAINING_TODAY,
+    CONF_PRICING_IMPORT_PRICE_ENTITY,
+    CONF_PRICING_FIT_ENTITY,
     "extended_entities",
     "payload",
     "pvoutput_v7",
@@ -91,6 +97,7 @@ def _compare_w(
 def compute_plausibility_checks(
     inv: Mapping[str, Any],
     ihm: Mapping[str, Any] | None,
+    ac22: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Passive, read-only cross-checks over the latest live snapshot.
 
@@ -197,6 +204,17 @@ def compute_plausibility_checks(
                 tol_abs_w=300.0,
             )
 
+        # 8. Direct AC22E-01 charging power vs iHM EV charger power
+        if ac22 is not None:
+            ac22_w = _opt_float(ac22, "ac22_charging_power")
+            ihm_ev_w = _opt_float(ihm, "ihm_ev_charger_power")
+            if ac22_w is None or ihm_ev_w is None:
+                checks["ac22_vs_ihm_ev_power"] = {"status": "missing"}
+            else:
+                checks["ac22_vs_ihm_ev_power"] = _compare_w(
+                    ac22_w, ihm_ev_w, min_power_w=500.0
+                )
+
     summary = {
         "ok": sum(1 for c in checks.values() if c["status"] == "ok"),
         "mismatch": sum(1 for c in checks.values() if c["status"] == "mismatch"),
@@ -213,6 +231,30 @@ def _coordinator_payload(coordinator: SungrowEmsCoordinator) -> dict[str, Any]:
         "values": dict(data.values) if data is not None else {},
         "raw": dict(data.raw) if data is not None else {},
     }
+
+
+def _scrub_hosts(obj: Any, hosts: tuple[str, ...]) -> Any:
+    """Replace configured hostnames/IPs embedded in error strings."""
+    if not hosts:
+        return obj
+    if isinstance(obj, str):
+        for host in hosts:
+            if host in obj:
+                obj = obj.replace(host, "**REDACTED**")
+        return obj
+    if isinstance(obj, dict):
+        return {k: _scrub_hosts(v, hosts) for k, v in obj.items()}
+    if isinstance(obj, list):
+        return [_scrub_hosts(v, hosts) for v in obj]
+    return obj
+
+
+def _entry_hosts(entry: SungrowEmsConfigEntry) -> tuple[str, ...]:
+    return tuple(
+        str(v)
+        for k in (CONF_INVERTER_HOST, CONF_IHM_HOST, CONF_AC22_HOST)
+        if (v := entry.data.get(k))
+    )
 
 
 def _entry_payload(entry: SungrowEmsConfigEntry) -> dict[str, Any]:
@@ -241,10 +283,17 @@ async def async_get_config_entry_diagnostics(
         if runtime.ihm is not None and runtime.ihm.data is not None
         else None
     )
+    ac22_values = (
+        dict(runtime.ac22.data.values)
+        if runtime.ac22 is not None and runtime.ac22.data is not None
+        else None
+    )
     payload = {
         "entry": _entry_payload(entry),
         "coordinators": coordinators,
-        "plausibility": compute_plausibility_checks(inv_values, ihm_values),
+        "plausibility": compute_plausibility_checks(
+            inv_values, ihm_values, ac22_values
+        ),
         "derived": dict(runtime.derived.values) if runtime.derived else {},
         "free_energy": runtime.free_energy.diagnostics()
         if runtime.free_energy
@@ -254,7 +303,7 @@ async def async_get_config_entry_diagnostics(
         "pvoutput": runtime.pvoutput.diagnostics() if runtime.pvoutput else None,
         "control": runtime.controller.diagnostics() if runtime.controller else None,
     }
-    return async_redact_data(payload, TO_REDACT)
+    return _scrub_hosts(async_redact_data(payload, TO_REDACT), _entry_hosts(entry))
 
 
 async def async_get_device_diagnostics(
@@ -270,8 +319,20 @@ async def async_get_device_diagnostics(
         domain == DOMAIN and ident.endswith("_ac22")
         for domain, ident in device.identifiers
     )
+    is_battery_2 = any(
+        domain == DOMAIN and ident.endswith("_battery_2")
+        for domain, ident in device.identifiers
+    )
+    is_battery = any(
+        domain == DOMAIN and ident.endswith("_battery")
+        for domain, ident in device.identifiers
+    )
     if is_ac22:
         target = Device.AC22
+    elif is_battery_2:
+        target = Device.BATTERY_2
+    elif is_battery:
+        target = Device.BATTERY
     elif is_ihm:
         target = Device.IHM
     else:
@@ -290,6 +351,11 @@ async def async_get_device_diagnostics(
         if runtime.ihm is not None and runtime.ihm.data is not None
         else None
     )
+    ac22_values = (
+        dict(runtime.ac22.data.values)
+        if runtime.ac22 is not None and runtime.ac22.data is not None
+        else None
+    )
     payload: dict[str, Any] = {
         "device": {
             "role": str(target),
@@ -300,9 +366,15 @@ async def async_get_device_diagnostics(
         },
         "entry": _entry_payload(entry),
         "coordinator": _coordinator_payload(coordinator) if coordinator else None,
-        "plausibility": compute_plausibility_checks(inv_values, ihm_values),
+        "plausibility": compute_plausibility_checks(
+            inv_values, ihm_values, ac22_values
+        ),
     }
     if target is Device.AC22:
+        payload["control"] = (
+            runtime.controller.diagnostics() if runtime.controller else None
+        )
+    elif target in (Device.BATTERY, Device.BATTERY_2):
         pass
     elif target is Device.IHM:
         payload["free_energy"] = (
@@ -331,4 +403,4 @@ async def async_get_device_diagnostics(
             payload["planner"] = (
                 runtime.planner.diagnostics() if runtime.planner else None
             )
-    return async_redact_data(payload, TO_REDACT)
+    return _scrub_hosts(async_redact_data(payload, TO_REDACT), _entry_hosts(entry))

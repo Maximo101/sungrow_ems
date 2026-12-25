@@ -40,6 +40,24 @@ jobs:
       - name: Run precheck safety gate
         run: bash precheck.sh
 
+  test-py314:
+    name: Tests on Python 3.14 (HA 2026.10+)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Set up Python 3.14
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.14"
+
+      - name: Install test dependencies
+        run: pip install -r requirements_test.txt
+
+      - name: Run pytest (without pytest-sugar)
+        run: pytest -p no:sugar -q
+
   validate-hacs:
     name: HACS Validation
     runs-on: ubuntu-latest

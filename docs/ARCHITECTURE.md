@@ -1,4 +1,4 @@
-# Sungrow EMS — architecture (v0.2.7)
+# Sungrow EMS — architecture (v0.2.8)
 
 How the integration is put together, how data moves through it, and where it can fail. Every name below is a real class, function or constant in `custom_components/sungrow_ems/`.
 
@@ -29,7 +29,7 @@ flowchart LR
         ENG["DerivedEngine<br/>derived.py"]
         TRK["Optional trackers (read-only)<br/>free_energy.py · pricing.py · planner.py"]
         ENT["Entities<br/>sensor / binary_sensor / number / select"]
-        FE["Built-in Lovelace cards (10)<br/>frontend.py + sungrow-ems-cards.js"]
+        FE["Built-in Lovelace cards (11)<br/>frontend.py + sungrow-ems-cards.js"]
         CTL["SungrowController (opt-in)<br/>controller.py + force_charge.py"]
         WR["SafeWriter<br/>writer.py"]
         PVO["PVOutputUploader<br/>pvoutput.py (optional)"]
@@ -81,7 +81,7 @@ Layers, bottom to top:
 | Calculation | `derived.py` | yes (entities) | Pure calculators (`SpikeFilter`, `DailyMeter`, `LeftRiemann`, `PowerAverager`, `compute_derived`) + `DerivedEngine` + derived entities |
 | Optional trackers (read-only) | `free_energy.py`, `pricing.py`, `planner.py` | yes | `FreeEnergyTracker` (capped off-peak window), `PricingTracker` (ToU import/FiT tariffs & cost totals), `BatteryPlanner` (hourly EMA load learner, optional external solar forecast + self-calibration) |
 | Control (opt-in) | `controller.py`, `force_charge.py` | yes | `SungrowController` (writer wiring, bounds helpers, AC22 reads), `ForceChargeManager` (state machine, persisted session, restore) |
-| Presentation | `sensor_types.py`, `sensor.py`, `binary_sensor.py`, `number.py`, `select.py`, `entity.py`, `frontend.py`, `frontend/sungrow-ems-cards.js` | yes | Entity descriptions, naming, availability; auto-registered zero-dependency Lovelace card bundle (10 cards) with content-hashed cache busting |
+| Presentation | `sensor_types.py`, `sensor.py`, `binary_sensor.py`, `number.py`, `select.py`, `entity.py`, `frontend.py`, `frontend/sungrow-ems-cards.js` | yes | Entity descriptions, naming, availability; auto-registered zero-dependency Lovelace card bundle (11 cards) with content-hashed cache busting |
 | Cloud (optional) | `pvoutput.py` | yes | Reads snapshots, builds payloads, schedules uploads |
 | Setup/UI | `__init__.py`, `config_flow.py`, `diagnostics.py` | yes | Wiring, flows, migrations, actions, entry & per-device diagnostics (with passive plausibility cross-checks) |
 

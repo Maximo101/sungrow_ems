@@ -145,3 +145,42 @@ force_discharge_cancel:
       selector:
         config_entry:
           integration: sungrow_ems
+
+set_export_limit:
+  fields:
+    config_entry_id:
+      required: false
+      selector:
+        config_entry:
+          integration: sungrow_ems
+    enabled:
+      required: true
+      selector:
+        boolean:
+    ratio_percent:
+      required: false
+      selector:
+        number:
+          min: 0
+          max: 100
+          step: 0.5
+          unit_of_measurement: "%"
+          mode: box
+    zero_export:
+      required: false
+      default: false
+      selector:
+        boolean:
+
+planner_reset_profile:
+  fields:
+    config_entry_id:
+      required: false
+      selector:
+        config_entry:
+          integration: sungrow_ems
+    reset_calibration:
+      required: false
+      default: false
+      selector:
+        boolean:

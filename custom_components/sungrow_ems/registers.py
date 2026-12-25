@@ -55,6 +55,8 @@ class Device(StrEnum):
     INVERTER = "inverter"
     IHM = "ihm"
     AC22 = "ac22"
+    BATTERY = "battery"
+    BATTERY_2 = "battery_2"
 
 
 class Table(StrEnum):
@@ -791,6 +793,24 @@ _AC22_NOTE = (
     "Sungrow AC22E-01 Modbus/TLS (port 516, unit 248); not in [INV]/[IHM] PDFs, "
     "verified on live AC22E-01 hardware."
 )
+_B = Device.BATTERY
+_B2 = Device.BATTERY_2
+_BAT_NOTE = (
+    "Sungrow SBR battery stack behind WiNet-S (unit 2+); community register map "
+    "(IR 10741-10749), not in [INV] V1.1.17."
+)
+
+
+def _bat(key: str, address: int, dtype: DataType, **kw: object) -> Register:
+    kw.setdefault("verified", False)
+    kw.setdefault("note", _BAT_NOTE)
+    return Register(key=key, device=_B, table=_IN, address=address, dtype=dtype, **kw)  # type: ignore[arg-type]
+
+
+def _bat2(key: str, address: int, dtype: DataType, **kw: object) -> Register:
+    kw.setdefault("verified", False)
+    kw.setdefault("note", _BAT_NOTE)
+    return Register(key=key, device=_B2, table=_IN, address=address, dtype=dtype, **kw)  # type: ignore[arg-type]
 
 
 def _inv(key: str, address: int, dtype: DataType, **kw: object) -> Register:
@@ -1023,6 +1043,18 @@ INVERTER_INPUT_REGISTERS: Final[tuple[Register, ...]] = (
     _inv("mb_bms_fault_1", 13074, U32),
     _inv("mb_bms_fault_2", 13076, U32),
     _inv("mb_bms_alarm_2", 13078, U32),
+    # --- Meter Channel 2 [INV] V1.1.17 Table 3 #138-141 (dual-channel meter,
+    # e.g. DTSU666-20; SH-T / SH-RT / SH-CX only, skipped on SH-RS / RL / TL) --
+    _inv(
+        "mb_ch2_total_active_power",
+        13200,
+        S32,
+        unit="W",
+        note="[INV] V1.1.17 #138. Valid only with a dual-channel meter (e.g. DTSU666-20).",
+    ),
+    _inv("mb_ch2_phase_a_power", 13202, S32, unit="W"),
+    _inv("mb_ch2_phase_b_power", 13204, S32, unit="W"),
+    _inv("mb_ch2_phase_c_power", 13206, S32, unit="W"),
     # --- Extended firmware strings [INV] V1.1.17 Table 3 (separate hourly
     # blocks: some models/firmware refuse individual strings with 0x02) ------
     _inv(
@@ -1298,6 +1330,62 @@ AC22_HOLDING_REGISTERS: Final[tuple[Register, ...]] = (
     _ac22_hold("ac22_start_on_plug_in", 21212, U16, options=AC22_ON_OFF),
 )
 
+BATTERY_INPUT_REGISTERS: Final[tuple[Register, ...]] = (
+    _bat(
+        "bat_voltage", 10741, U16, scale=0.1, unit="V", valid_min=0.0, valid_max=1000.0
+    ),
+    _bat(
+        "bat_current",
+        10742,
+        S16,
+        scale=0.1,
+        unit="A",
+        valid_min=-500.0,
+        valid_max=500.0,
+    ),
+    _bat(
+        "bat_temperature",
+        10743,
+        S16,
+        scale=0.1,
+        unit="°C",
+        valid_min=-40.0,
+        valid_max=100.0,
+    ),
+    _bat("bat_soc", 10744, U16, scale=0.1, unit="%", **_PCT),
+    _bat("bat_soh", 10745, U16, scale=1, unit="%", **_PCT),
+    _bat("bat_total_charge", 10746, U32, scale=0.1, unit="kWh", **_LIFETIME),
+    _bat("bat_total_discharge", 10748, U32, scale=0.1, unit="kWh", **_LIFETIME),
+)
+
+BATTERY_2_INPUT_REGISTERS: Final[tuple[Register, ...]] = (
+    _bat2(
+        "bat2_voltage", 10741, U16, scale=0.1, unit="V", valid_min=0.0, valid_max=1000.0
+    ),
+    _bat2(
+        "bat2_current",
+        10742,
+        S16,
+        scale=0.1,
+        unit="A",
+        valid_min=-500.0,
+        valid_max=500.0,
+    ),
+    _bat2(
+        "bat2_temperature",
+        10743,
+        S16,
+        scale=0.1,
+        unit="°C",
+        valid_min=-40.0,
+        valid_max=100.0,
+    ),
+    _bat2("bat2_soc", 10744, U16, scale=0.1, unit="%", **_PCT),
+    _bat2("bat2_soh", 10745, U16, scale=1, unit="%", **_PCT),
+    _bat2("bat2_total_charge", 10746, U32, scale=0.1, unit="kWh", **_LIFETIME),
+    _bat2("bat2_total_discharge", 10748, U32, scale=0.1, unit="kWh", **_LIFETIME),
+)
+
 ALL_REGISTERS: Final[tuple[Register, ...]] = (
     INVERTER_INPUT_REGISTERS
     + INVERTER_HOLDING_REGISTERS
@@ -1305,6 +1393,8 @@ ALL_REGISTERS: Final[tuple[Register, ...]] = (
     + IHM_HOLDING_REGISTERS
     + AC22_INPUT_REGISTERS
     + AC22_HOLDING_REGISTERS
+    + BATTERY_INPUT_REGISTERS
+    + BATTERY_2_INPUT_REGISTERS
 )
 
 REGISTERS_BY_KEY: Final[Mapping[str, Register]] = MappingProxyType(
@@ -1337,6 +1427,7 @@ _BLOCK_SPECS: Final[tuple[tuple[str, Device, Table, int, int, int | None], ...]]
     ("inv_backup", _I, _IN, 5720, 5734, None),
     ("inv_system", _I, _IN, 13000, 13047, None),
     ("inv_faults", _I, _IN, 13050, 13079, None),
+    ("inv_ch2_meter", _I, _IN, 13200, 13207, None),
     ("inv_fw_inverter", _I, _IN, 13250, 13264, _STATIC),
     ("inv_fw_comm", _I, _IN, 13265, 13279, _STATIC),
     ("inv_fw_battery", _I, _IN, 13280, 13294, _STATIC),
@@ -1362,6 +1453,9 @@ _BLOCK_SPECS: Final[tuple[tuple[str, Device, Table, int, int, int | None], ...]]
     ("ac22_config", _E, _IN, 21262, 21273, _SLOW),
     ("ac22_realtime", _E, _IN, 21300, 21322, None),
     ("ac22_settings", _E, _HO, 21203, 21212, _SLOW),
+    # SBR battery stacks behind WiNet-S (optional, share inverter hub, unit 2+)
+    ("bat_realtime", _B, _IN, 10741, 10749, None),
+    ("bat2_realtime", _B2, _IN, 10741, 10749, None),
 )
 
 

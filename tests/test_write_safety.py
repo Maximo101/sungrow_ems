@@ -34,11 +34,17 @@ EXPECTED_TARGETS = {
     "inverter_ems_mode": (WriteDevice.INVERTER, 13050, 1),
     "inverter_charge_command": (WriteDevice.INVERTER, 13051, 1),
     "inverter_charge_power": (WriteDevice.INVERTER, 13052, 1),
+    "inverter_feed_in_limitation": (WriteDevice.INVERTER, 13087, 1),
+    "inverter_feed_in_limitation_ratio": (WriteDevice.INVERTER, 13088, 1),
     "ihm_ems_mode": (WriteDevice.IHM, 8024, 1),
     "ihm_charge_command": (WriteDevice.IHM, 8025, 1),
     "ihm_charge_power": (WriteDevice.IHM, 8026, 2),
+    "ihm_feed_in_limitation": (WriteDevice.IHM, 8028, 1),
+    "ihm_feed_in_limitation_ratio": (WriteDevice.IHM, 8031, 1),
     "ihm_charger_mode": (WriteDevice.IHM, 8048, 1),
     "ac22_charge_current": (WriteDevice.AC22, 21203, 1),
+    "ac22_start_mode": (WriteDevice.AC22, 21211, 1),
+    "ac22_start_on_plug_in": (WriteDevice.AC22, 21212, 1),
 }
 
 

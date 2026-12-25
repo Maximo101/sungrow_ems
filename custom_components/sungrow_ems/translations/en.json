@@ -189,6 +189,8 @@
           "ihm_request_interval": "Minimum gap between iHM requests",
           "failure_threshold": "Failed polls before unavailable",
           "battery_capacity": "Battery capacity override",
+          "battery_unit": "Battery pack 1 unit ID (optional)",
+          "battery_2_unit": "Battery pack 2 unit ID (optional)",
           "spike_max_jump": "Spike filter: largest accepted jump",
           "spike_max_daily": "Spike filter: largest plausible daily total",
           "spike_rebaseline_count": "Spike filter: readings needed to accept a new baseline",
@@ -206,6 +208,8 @@
           "ihm_request_interval": "The iHM protocol requires at least 1.0 s between requests.",
           "failure_threshold": "Consecutive failed polls (or invalid readings for one register) before entities show unavailable. Until then the last good value is kept.",
           "battery_capacity": "Rated battery capacity in kWh. 0 = automatic: use the capacity the hardware reports (iHomeManager register 8147, then inverter registers 13039 and 5639). If none of them report it, Battery usable energy and the time estimates show unavailable until you enter a value here.",
+          "battery_unit": "Optional Modbus unit ID of the first Sungrow SBR battery stack behind the inverter's WiNet-S (typically 2). Leave at 0 if you only want combined battery totals on the inverter device. Shares the inverter's connection (never opens a second socket).",
+          "battery_2_unit": "Optional Modbus unit ID of a second Sungrow SBR battery stack behind the inverter's WiNet-S (typically 3) for dual-stack systems. Leave at 0 if you have one stack or only want combined battery totals on the inverter device. Shares the inverter's connection (never opens a second socket).",
           "spike_max_jump": "Grid Import/Export Safe ignore a single step larger than this (kWh). Default 50.",
           "spike_max_daily": "Daily Consumption treats a daily import or export above this as corrupt and uses 0 instead. Default 200.",
           "spike_rebaseline_count": "After this many consecutive, consistent out-of-range readings the Safe meters accept the new value instead of holding the old one forever. Default 3.",
@@ -235,6 +239,8 @@
         "description": "Configure your electricity import tariff and feed-in tariff using Home Assistant's currency. Leave any optional window with identical start and end times (e.g. 00:00 to 00:00) to disable it. Import precedence: Special/Free (while under cap) -> Peak -> Off-peak -> Default/Shoulder.",
         "data": {
           "pricing_daily_supply": "Daily supply charge",
+          "pricing_import_price_entity": "External import price entity (optional)",
+          "pricing_fit_entity": "External feed-in tariff entity (optional)",
           "pricing_shoulder_rate": "Default / shoulder import rate",
           "pricing_peak_start": "Peak window start",
           "pricing_peak_end": "Peak window end",
@@ -255,6 +261,8 @@
         },
         "data_description": {
           "pricing_daily_supply": "Fixed daily supply charge added once per local day to Daily net cost and Total electricity cost.",
+          "pricing_import_price_entity": "Optional Home Assistant sensor providing a live import price (currency/kWh, e.g. Amber Electric or Nord Pool). When set and available, overrides the time-of-use import schedule below.",
+          "pricing_fit_entity": "Optional Home Assistant sensor providing a live feed-in tariff (currency/kWh, negative values supported). When set and available, overrides the feed-in tariff schedule below.",
           "pricing_shoulder_rate": "Applies whenever no other import window matches (covers flat tariffs and split shoulder periods).",
           "pricing_peak_start": "Local time when the peak import window starts. Leave equal to end to disable.",
           "pricing_peak_end": "Local time when the peak import window ends. Overnight windows are supported.",
@@ -285,6 +293,7 @@
           "planner_weekend_split": "Separate weekday and weekend profiles",
           "planner_forecast_today": "Solar forecast today entity (optional)",
           "planner_forecast_tomorrow": "Solar forecast tomorrow entity (optional)",
+          "planner_forecast_remaining_today": "Solar forecast remaining today entity (optional)",
           "planner_low_solar_kwh": "Low-solar forecast threshold",
           "planner_calibration_enabled": "Enable local forecast self-calibration"
         },
@@ -296,6 +305,7 @@
           "planner_weekend_split": "Learn separate 24-hour load profiles for Monday–Friday and Saturday–Sunday.",
           "planner_forecast_today": "Optional Home Assistant sensor reporting today's solar forecast in kWh or Wh (e.g. Solcast forecast_today).",
           "planner_forecast_tomorrow": "Optional Home Assistant sensor reporting tomorrow's solar forecast in kWh or Wh (e.g. Solcast forecast_tomorrow).",
+          "planner_forecast_remaining_today": "Optional Home Assistant sensor reporting remaining solar generation expected today in kWh or Wh (e.g. Solcast forecast_remaining_today). Credited against afternoon load when estimating sunrise SoC and exportable surplus.",
           "planner_low_solar_kwh": "If the solar forecast is below this kWh threshold and a Free-energy or Pricing special window is enabled, the planner targets that window's start time instead of solar start.",
           "planner_calibration_enabled": "Automatically scale solar forecasts by a rolling local ratio of actual daily PV generation vs morning forecast (clamped to 0.5–1.5)."
         }
@@ -310,7 +320,7 @@
         },
         "data_description": {
           "control_allow_unverified": "Also allow writes that are not in Sungrow's protocol documents or not yet confirmed on hardware: the AC22 charge current and the EV charger's Time plan mode. Leave off unless you are testing them.",
-          "ac22_unit": "Unit ID of the AC22 in the WiNet-S web device list. 0 = no EV charge current control. The AC22 is reached through the inverter's connection.",
+          "ac22_unit": "Legacy fallback: unit ID of an AC22 in the WiNet-S web device list (0 = off). Leave at 0 if you configured the AC22E-01 directly over Modbus/TLS.",
           "force_charge_timeout": "A forced charge is stopped and the previous settings are restored after this many minutes, even if the target is not reached."
         }
       },
@@ -496,6 +506,9 @@
     },
     "control_ambiguous": {
       "message": "More than one Sungrow EMS entry has control enabled. Give config_entry_id."
+    },
+    "planner_not_enabled": {
+      "message": "The overnight load planner is not enabled for any loaded Sungrow EMS entry (or not for the one given). Turn it on in the integration options."
     }
   },
   "services": {
@@ -606,6 +619,42 @@
         "config_entry_id": {
           "name": "Config entry",
           "description": "The Sungrow EMS entry. Only needed when more than one has control enabled."
+        }
+      }
+    },
+    "set_export_limit": {
+      "name": "Set export limit",
+      "description": "Enables or disables feed-in limitation (iHM 8028/8031 or inverter 13087/13088 without an iHM) or activates zero export. Refuses to enable while the ratio is 0 % unless zero_export is true. Needs Enable control.",
+      "fields": {
+        "config_entry_id": {
+          "name": "Config entry",
+          "description": "The Sungrow EMS entry. Only needed when more than one has control enabled."
+        },
+        "enabled": {
+          "name": "Enable limit",
+          "description": "Turn feed-in limitation on (true) or off (false)."
+        },
+        "ratio_percent": {
+          "name": "Export limit ratio",
+          "description": "Optional export limit ratio in % (0–100)."
+        },
+        "zero_export": {
+          "name": "Zero export",
+          "description": "Explicitly set ratio to 0 % and enable feed-in limitation (for negative feed-in tariff curtailment)."
+        }
+      }
+    },
+    "planner_reset_profile": {
+      "name": "Reset overnight planner profile",
+      "description": "Clears the learned hourly household load profile (and optionally the solar forecast calibration ratio) and saves immediately. Does not require Enable control.",
+      "fields": {
+        "config_entry_id": {
+          "name": "Config entry",
+          "description": "The Sungrow EMS entry. Only needed when more than one has the planner enabled."
+        },
+        "reset_calibration": {
+          "name": "Also reset solar calibration",
+          "description": "When true, also resets the rolling solar forecast self-calibration ratio back to 1.0."
         }
       }
     }

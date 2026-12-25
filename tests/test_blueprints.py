@@ -18,10 +18,11 @@ BLUEPRINTS = sorted(
 )
 
 
-def test_four_blueprints_are_shipped() -> None:
+def test_five_blueprints_are_shipped() -> None:
     assert [p.name for p in BLUEPRINTS] == [
         "battery_soc_alert.yaml",
         "ev_charger_fault_alert.yaml",
+        "free_energy_auto_charge.yaml",
         "grid_outage_alert.yaml",
         "peak_fit_surplus_export.yaml",
     ]

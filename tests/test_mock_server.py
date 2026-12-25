@@ -169,9 +169,8 @@ async def test_dump_snapshot_round_trip(tmp_path: Path) -> None:
     # MPPT4 is refused on an SH20T: the block fell back to single reads and
     # recorded both registers instead of failing.
     assert {5115, 5116} <= set(inv["rejected"]["input"])
-    # Not in the synthetic snapshot either, so refused like on an SH10RS.
-    assert {13200, 13207} <= set(inv["rejected"]["input"])
     rows = {(r["target"], r["table"], r["register_1based"]): r for r in snap["rows"]}
+    assert rows[("inverter", "input", 13200)]["name"] == "mb_ch2_total_active_power"
     soc = rows[("inverter", "input", 13023)]
     assert soc["value"] == 40.0
     assert soc["raw_u16"] == 400

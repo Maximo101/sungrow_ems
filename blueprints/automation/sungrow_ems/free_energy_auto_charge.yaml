@@ -1,0 +1,186 @@
+blueprint:
+  name: "Sungrow EMS: Free-energy window auto-charge"
+  description: >-
+    Automatically starts a guarded forced charge during your daily free-energy
+    or capped off-peak window and cancels cleanly when the daily cap margin is
+    reached or the window ends. Requires Enable control and the Free-energy
+    window tracker.
+  domain: automation
+  source_url: https://github.com/Maximo101/sungrow_ems/blob/main/blueprints/automation/sungrow_ems/free_energy_auto_charge.yaml
+  input:
+    free_energy_active_sensor:
+      name: Free energy active sensor
+      description: >-
+        The Free energy active binary sensor from Sungrow EMS
+        (binary_sensor.sungrow_ems_ihomemanager_free_energy_active).
+      selector:
+        entity:
+          domain: binary_sensor
+    free_energy_remaining_sensor:
+      name: Free energy remaining sensor (optional)
+      description: >-
+        Optional Free energy remaining sensor (kWh). Leave blank if your window
+        has no daily import cap.
+      default: ""
+      selector:
+        entity:
+          domain: sensor
+          device_class: energy_storage
+    force_charge_state_sensor:
+      name: Force charge state sensor
+      description: >-
+        The Force charge state sensor from Sungrow EMS
+        (sensor.sungrow_ems_ihomemanager_force_charge_state).
+      selector:
+        entity:
+          domain: sensor
+    target_soc:
+      name: Target SoC (%)
+      description: Battery state of charge to charge up to during the window.
+      default: 100
+      selector:
+        number:
+          min: 10
+          max: 100
+          step: 1
+          unit_of_measurement: "%"
+    charge_power_kw:
+      name: Charge power (kW, optional)
+      description: >-
+        Forced charge power in kW. Leave at 0 to use the device's default limit.
+      default: 0
+      selector:
+        number:
+          min: 0
+          max: 50
+          step: 0.5
+          unit_of_measurement: kW
+    cap_margin_kwh:
+      name: Remaining cap cut-off margin (kWh)
+      description: >-
+        Cancel forced charging when Free energy remaining drops below this value
+        (only used when Free energy remaining sensor is set).
+      default: 2.0
+      selector:
+        number:
+          min: 0.1
+          max: 50
+          step: 0.5
+          unit_of_measurement: kWh
+    start_delay_minutes:
+      name: Start delay (minutes)
+      description: >-
+        Optional delay after Free energy active turns on before starting forced
+        charge (useful if an app schedule runs at the start of the window).
+      default: 1
+      selector:
+        number:
+          min: 0
+          max: 60
+          step: 1
+          unit_of_measurement: min
+    notify_action:
+      name: Notify action (optional)
+      description: >-
+        Optional notification action (e.g. notify.mobile_app_my_phone). Leave
+        empty to skip notifications.
+      default: ""
+      selector:
+        text:
+    cutoff_extra_actions:
+      name: Extra actions on cut-off / window end (optional)
+      description: >-
+        Optional extra actions to run when the cap margin is reached or the
+        window ends (for example switching EV charger mode or adjusting HVAC).
+      default: []
+      selector:
+        action:
+
+mode: single
+max_exceeded: silent
+
+variables:
+  active_entity: !input free_energy_active_sensor
+  remaining_entity: !input free_energy_remaining_sensor
+  fc_state_entity: !input force_charge_state_sensor
+  target_soc_val: !input target_soc
+  charge_power_val: !input charge_power_kw
+  cap_margin_val: !input cap_margin_kwh
+  notify_target: !input notify_action
+
+trigger:
+  - platform: state
+    id: window_start
+    entity_id: !input free_energy_active_sensor
+    to: "on"
+    for:
+      minutes: !input start_delay_minutes
+  - platform: state
+    id: window_end
+    entity_id: !input free_energy_active_sensor
+    from: "on"
+    to: "off"
+  - platform: template
+    id: cap_margin
+    value_template: >-
+      {% set rem = states(remaining_entity) | float(-1) %}
+      {{ remaining_entity | length > 0
+         and is_state(active_entity, 'on')
+         and rem >= 0
+         and rem < (cap_margin_val | float(2.0)) }}
+
+action:
+  - choose:
+      - conditions:
+          - condition: trigger
+            id: window_start
+          - condition: template
+            value_template: "{{ states(fc_state_entity) != 'charging' }}"
+        sequence:
+          - choose:
+              - conditions:
+                  - condition: template
+                    value_template: "{{ (charge_power_val | float(0)) > 0 }}"
+                sequence:
+                  - action: sungrow_ems.force_charge_start
+                    data:
+                      target_soc: "{{ target_soc_val | int }}"
+                      power_kw: "{{ charge_power_val | float }}"
+            default:
+              - action: sungrow_ems.force_charge_start
+                data:
+                  target_soc: "{{ target_soc_val | int }}"
+          - if:
+              - condition: template
+                value_template: "{{ notify_target | length > 0 }}"
+            then:
+              - action: "{{ notify_target }}"
+                data:
+                  title: Sungrow EMS
+                  message: >-
+                    Free-energy window active: started forced charge to
+                    {{ target_soc_val | int }} %.
+
+      - conditions:
+          - condition: trigger
+            id:
+              - window_end
+              - cap_margin
+        sequence:
+          - if:
+              - condition: template
+                value_template: "{{ is_state(fc_state_entity, 'charging') }}"
+            then:
+              - action: sungrow_ems.force_charge_cancel
+          - choose: []
+            default: !input cutoff_extra_actions
+          - if:
+              - condition: template
+                value_template: "{{ notify_target | length > 0 }}"
+            then:
+              - action: "{{ notify_target }}"
+                data:
+                  title: Sungrow EMS
+                  message: >-
+                    Free-energy window {{ 'cap margin reached' if trigger.id == 'cap_margin' else 'ended' }}:
+                    forced charge stopped.

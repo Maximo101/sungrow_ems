@@ -69,7 +69,11 @@ class SungrowController:
             endpoints[WriteDevice.IHM] = Endpoint(
                 runtime.ihm.hub, runtime.ihm.hub.device_id
             )
-        if self.ac22_unit > 0:
+        if runtime.ac22 is not None:
+            endpoints[WriteDevice.AC22] = Endpoint(
+                runtime.ac22.hub, runtime.ac22.hub.device_id
+            )
+        elif self.ac22_unit > 0:
             # Same WiNet-S socket as the inverter, different unit ID: never a
             # second TCP connection.
             endpoints[WriteDevice.AC22] = Endpoint(inverter.hub, self.ac22_unit)
@@ -120,12 +124,18 @@ class SungrowController:
 
     @property
     def has_ac22(self) -> bool:
-        return self.ac22_unit > 0
+        return self.runtime.ac22 is not None or self.ac22_unit > 0
+
+    @property
+    def has_direct_ac22(self) -> bool:
+        return self.runtime.ac22 is not None
 
     def coordinator_for(self, device: WriteDevice) -> SungrowEmsCoordinator | None:
         if device is WriteDevice.IHM:
             return self.runtime.ihm
-        return self.runtime.inverter  # inverter and AC22 share the WiNet-S
+        if device is WriteDevice.AC22:
+            return self.runtime.ac22 or self.runtime.inverter
+        return self.runtime.inverter
 
     def value(self, key: str) -> float | None:
         """Latest polled value of a register key from either coordinator."""
@@ -178,6 +188,61 @@ class SungrowController:
             "backup_reserve_soc", round(percent), bounds=self.reserve_bounds()
         )
 
+    async def async_set_export_limit(
+        self,
+        *,
+        enabled: bool,
+        ratio_percent: float | None = None,
+        zero_export: bool = False,
+    ) -> None:
+        """Enable/disable feed-in limitation (or zero export) through SafeWriter.
+
+        Refuses to enable feed-in limitation when the ratio is 0 % unless
+        ``zero_export=True`` is requested explicitly.
+        """
+        if self.has_ihm:
+            enable_key = "ihm_feed_in_limitation"
+            ratio_key = "ihm_feed_in_limitation_ratio"
+            read_ratio_key = "ihm_feed_in_limitation_ratio"
+        else:
+            enable_key = "inverter_feed_in_limitation"
+            ratio_key = "inverter_feed_in_limitation_ratio"
+            read_ratio_key = "mb_feed_in_limitation_ratio"
+
+        if zero_export:
+            enabled = True
+            ratio_percent = 0.0
+
+        if enabled:
+            effective_ratio = (
+                float(ratio_percent)
+                if ratio_percent is not None
+                else self.value(read_ratio_key)
+            )
+            if not zero_export and (effective_ratio is None or effective_ratio <= 0.0):
+                raise ServiceValidationError(
+                    translation_domain=DOMAIN,
+                    translation_key="write_refused",
+                    translation_placeholders={
+                        "error": (
+                            "export limit ratio is 0 % (or unknown); set a positive "
+                            "ratio first or choose Zero export explicitly"
+                        )
+                    },
+                )
+            if ratio_percent is not None:
+                await self.async_write(
+                    ratio_key, round(float(ratio_percent), 1), bounds=(0.0, 100.0)
+                )
+            await self.async_write(enable_key, 0xAA)
+            return
+
+        await self.async_write(enable_key, 0x55)
+        if ratio_percent is not None:
+            await self.async_write(
+                ratio_key, round(float(ratio_percent), 1), bounds=(0.0, 100.0)
+            )
+
     async def async_write(
         self,
         key: str,
@@ -205,10 +270,21 @@ class SungrowController:
             ) from err
 
     async def async_read_ac22(self) -> tuple[float | None, float | None]:
-        """(current setpoint A, rated current A) of the AC22, read directly."""
+        """(current setpoint A, rated current A) of the AC22."""
         if not self.has_ac22:
             return None, None
-        hub = self.runtime.inverter.hub
+        if self.runtime.ac22 is not None:
+            data = self.runtime.ac22.data
+            if data is not None:
+                return (
+                    data.get_float("ac22_charging_current_setpoint"),
+                    data.get_float("ac22_max_charging_current"),
+                )
+            hub = self.runtime.ac22.hub
+            unit = self.runtime.ac22.hub.device_id
+        else:
+            hub = self.runtime.inverter.hub
+            unit = self.ac22_unit
         setpoint: float | None = None
         rated: float | None = None
         try:
@@ -217,7 +293,7 @@ class SungrowController:
             _LOGGER.debug("AC22 setpoint read failed: %s", err)
         try:
             words = await hub.async_read_raw(
-                Table.INPUT, AC22_RATED_CURRENT_ADDRESS, 1, device_id=self.ac22_unit
+                Table.INPUT, AC22_RATED_CURRENT_ADDRESS, 1, device_id=unit
             )
             if words and words[0] not in (0, 0xFFFF):
                 rated = round(words[0] * AC22_RATED_CURRENT_SCALE, 1)

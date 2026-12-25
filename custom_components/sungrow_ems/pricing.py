@@ -30,17 +30,23 @@ from datetime import date, datetime, time as dt_time
 import logging
 from typing import Any
 
-from homeassistant.core import CALLBACK_TYPE, HomeAssistant, callback
-from homeassistant.helpers.event import async_track_time_change
+from homeassistant.core import CALLBACK_TYPE, Event, HomeAssistant, callback
+from homeassistant.helpers.event import (
+    EventStateChangedData,
+    async_track_state_change_event,
+    async_track_time_change,
+)
 from homeassistant.util import dt as dt_util
 
 from .const import (
     CONF_PRICING_DAILY_SUPPLY,
     CONF_PRICING_FIT_DEFAULT,
+    CONF_PRICING_FIT_ENTITY,
     CONF_PRICING_FIT_PEAK_CAP,
     CONF_PRICING_FIT_PEAK_END,
     CONF_PRICING_FIT_PEAK_RATE,
     CONF_PRICING_FIT_PEAK_START,
+    CONF_PRICING_IMPORT_PRICE_ENTITY,
     CONF_PRICING_OFFPEAK_END,
     CONF_PRICING_OFFPEAK_RATE,
     CONF_PRICING_OFFPEAK_START,
@@ -94,12 +100,14 @@ PRICING_TOTAL_ELECTRICITY_COST_KEY = "total_electricity_cost"
 PRICING_TOTAL_EXPORT_CREDIT_KEY = "total_export_credit"
 
 TARIFF_PERIOD_LABELS: Mapping[str, str] = {
+    "dynamic": "Dynamic",
     "special": "Special",
     "peak": "Peak",
     "off_peak": "Off-peak",
     "shoulder": "Shoulder",
 }
 TARIFF_PERIOD_OPTIONS: tuple[str, ...] = (
+    "Dynamic",
     "Special",
     "Peak",
     "Off-peak",
@@ -141,9 +149,17 @@ class PricingSettings:
     fit_peak_end: dt_time
     fit_peak_rate: float
     fit_peak_cap_kwh: float
+    import_price_entity: str | None = None
+    fit_entity: str | None = None
 
     @classmethod
     def from_options(cls, options: Mapping[str, Any]) -> PricingSettings:
+        def _clean_eid(raw: Any) -> str | None:
+            if raw is None:
+                return None
+            text = str(raw).strip()
+            return text or None
+
         return cls(
             daily_supply_charge=max(
                 0.0,
@@ -151,13 +167,8 @@ class PricingSettings:
                     options.get(CONF_PRICING_DAILY_SUPPLY, DEFAULT_PRICING_DAILY_SUPPLY)
                 ),
             ),
-            shoulder_rate=max(
-                0.0,
-                float(
-                    options.get(
-                        CONF_PRICING_SHOULDER_RATE, DEFAULT_PRICING_SHOULDER_RATE
-                    )
-                ),
+            shoulder_rate=float(
+                options.get(CONF_PRICING_SHOULDER_RATE, DEFAULT_PRICING_SHOULDER_RATE)
             ),
             peak_start=parse_local_time(
                 options.get(CONF_PRICING_PEAK_START), DEFAULT_PRICING_PEAK_START
@@ -165,9 +176,8 @@ class PricingSettings:
             peak_end=parse_local_time(
                 options.get(CONF_PRICING_PEAK_END), DEFAULT_PRICING_PEAK_END
             ),
-            peak_rate=max(
-                0.0,
-                float(options.get(CONF_PRICING_PEAK_RATE, DEFAULT_PRICING_PEAK_RATE)),
+            peak_rate=float(
+                options.get(CONF_PRICING_PEAK_RATE, DEFAULT_PRICING_PEAK_RATE)
             ),
             peak_weekdays_only=bool(
                 options.get(
@@ -180,11 +190,8 @@ class PricingSettings:
             offpeak_end=parse_local_time(
                 options.get(CONF_PRICING_OFFPEAK_END), DEFAULT_PRICING_OFFPEAK_END
             ),
-            offpeak_rate=max(
-                0.0,
-                float(
-                    options.get(CONF_PRICING_OFFPEAK_RATE, DEFAULT_PRICING_OFFPEAK_RATE)
-                ),
+            offpeak_rate=float(
+                options.get(CONF_PRICING_OFFPEAK_RATE, DEFAULT_PRICING_OFFPEAK_RATE)
             ),
             special_start=parse_local_time(
                 options.get(CONF_PRICING_SPECIAL_START), DEFAULT_PRICING_SPECIAL_START
@@ -192,11 +199,8 @@ class PricingSettings:
             special_end=parse_local_time(
                 options.get(CONF_PRICING_SPECIAL_END), DEFAULT_PRICING_SPECIAL_END
             ),
-            special_rate=max(
-                0.0,
-                float(
-                    options.get(CONF_PRICING_SPECIAL_RATE, DEFAULT_PRICING_SPECIAL_RATE)
-                ),
+            special_rate=float(
+                options.get(CONF_PRICING_SPECIAL_RATE, DEFAULT_PRICING_SPECIAL_RATE)
             ),
             special_cap_kwh=max(
                 0.0,
@@ -204,11 +208,8 @@ class PricingSettings:
                     options.get(CONF_PRICING_SPECIAL_CAP, DEFAULT_PRICING_SPECIAL_CAP)
                 ),
             ),
-            fit_default_rate=max(
-                0.0,
-                float(
-                    options.get(CONF_PRICING_FIT_DEFAULT, DEFAULT_PRICING_FIT_DEFAULT)
-                ),
+            fit_default_rate=float(
+                options.get(CONF_PRICING_FIT_DEFAULT, DEFAULT_PRICING_FIT_DEFAULT)
             ),
             fit_peak_start=parse_local_time(
                 options.get(CONF_PRICING_FIT_PEAK_START), DEFAULT_PRICING_FIT_PEAK_START
@@ -216,13 +217,8 @@ class PricingSettings:
             fit_peak_end=parse_local_time(
                 options.get(CONF_PRICING_FIT_PEAK_END), DEFAULT_PRICING_FIT_PEAK_END
             ),
-            fit_peak_rate=max(
-                0.0,
-                float(
-                    options.get(
-                        CONF_PRICING_FIT_PEAK_RATE, DEFAULT_PRICING_FIT_PEAK_RATE
-                    )
-                ),
+            fit_peak_rate=float(
+                options.get(CONF_PRICING_FIT_PEAK_RATE, DEFAULT_PRICING_FIT_PEAK_RATE)
             ),
             fit_peak_cap_kwh=max(
                 0.0,
@@ -230,6 +226,10 @@ class PricingSettings:
                     options.get(CONF_PRICING_FIT_PEAK_CAP, DEFAULT_PRICING_FIT_PEAK_CAP)
                 ),
             ),
+            import_price_entity=_clean_eid(
+                options.get(CONF_PRICING_IMPORT_PRICE_ENTITY)
+            ),
+            fit_entity=_clean_eid(options.get(CONF_PRICING_FIT_ENTITY)),
         )
 
     def import_rate_at(
@@ -337,6 +337,17 @@ class PricingTracker:
                     second=target_time.second,
                 )
             )
+        ext_ids = [
+            eid
+            for eid in (self.settings.import_price_entity, self.settings.fit_entity)
+            if eid
+        ]
+        if ext_ids:
+            unsubs.append(
+                async_track_state_change_event(
+                    self.hass, ext_ids, self._async_external_rate_changed
+                )
+            )
         self._update()
 
         @callback
@@ -383,9 +394,9 @@ class PricingTracker:
             self.yesterday_net_cost = yesterday_net_cost
         if period is not None:
             self.period = period
-            if daily_import_cost is not None and daily_import_cost >= 0:
+            if daily_import_cost is not None:
                 self.daily_import_cost = daily_import_cost
-            if daily_export_credit is not None and daily_export_credit >= 0:
+            if daily_export_credit is not None:
                 self.daily_export_credit = daily_export_credit
             if special_used_kwh is not None and special_used_kwh >= 0:
                 self.special_used_kwh = special_used_kwh
@@ -410,23 +421,44 @@ class PricingTracker:
     def currency(self) -> str:
         return self.hass.config.currency or "$"
 
+    def _read_external_rate(self, entity_id: str | None) -> float | None:
+        if not entity_id:
+            return None
+        state = self.hass.states.get(entity_id)
+        if state is None or state.state in ("unknown", "unavailable", ""):
+            return None
+        try:
+            return float(state.state)
+        except (TypeError, ValueError):
+            return None
+
     @property
     def current_import_price(self) -> float:
+        ext = self._read_external_rate(self.settings.import_price_entity)
+        if ext is not None:
+            return round(ext, 4)
         rate, _ = self.settings.import_rate_at(dt_util.now(), self.special_used_kwh)
         return round(rate, 4)
 
     @property
     def current_import_period(self) -> str:
+        if self._read_external_rate(self.settings.import_price_entity) is not None:
+            return "dynamic"
         _, period = self.settings.import_rate_at(dt_util.now(), self.special_used_kwh)
         return period
 
     @property
     def current_fit_rate(self) -> float:
+        ext = self._read_external_rate(self.settings.fit_entity)
+        if ext is not None:
+            return round(ext, 4)
         rate, _ = self.settings.export_rate_at(dt_util.now(), self.fit_peak_used_kwh)
         return round(rate, 4)
 
     @property
     def current_fit_period(self) -> str:
+        if self._read_external_rate(self.settings.fit_entity) is not None:
+            return "dynamic_fit"
         _, period = self.settings.export_rate_at(dt_util.now(), self.fit_peak_used_kwh)
         return period
 
@@ -501,39 +533,53 @@ class PricingTracker:
             self.supply_applied_date = today
 
     def _apply_import_delta(self, now_local: datetime, delta: float) -> None:
-        s = self.settings
-        now_t = now_local.time().replace(microsecond=0)
-        if in_window(now_t, s.special_start, s.special_end):
-            if s.special_cap_kwh <= 0:
-                cost = delta * s.special_rate
-            else:
-                remaining = max(s.special_cap_kwh - self.special_used_kwh, 0.0)
-                under_cap = min(delta, remaining)
-                over_cap = delta - under_cap
-                cost = under_cap * s.special_rate + over_cap * s.shoulder_rate
-            self.special_used_kwh += delta
+        ext = self._read_external_rate(self.settings.import_price_entity)
+        if ext is not None:
+            cost = delta * ext
         else:
-            rate, _ = s.import_rate_at(now_local, self.special_used_kwh)
-            cost = delta * rate
+            s = self.settings
+            now_t = now_local.time().replace(microsecond=0)
+            if in_window(now_t, s.special_start, s.special_end):
+                if s.special_cap_kwh <= 0:
+                    cost = delta * s.special_rate
+                else:
+                    remaining = max(s.special_cap_kwh - self.special_used_kwh, 0.0)
+                    under_cap = min(delta, remaining)
+                    over_cap = delta - under_cap
+                    cost = under_cap * s.special_rate + over_cap * s.shoulder_rate
+                self.special_used_kwh += delta
+            else:
+                rate, _ = s.import_rate_at(now_local, self.special_used_kwh)
+                cost = delta * rate
         self.daily_import_cost += cost
-        self.total_electricity_cost += cost
+        if cost >= 0:
+            self.total_electricity_cost += cost
+        else:
+            self.total_export_credit += -cost
 
     def _apply_export_delta(self, now_local: datetime, delta: float) -> None:
-        s = self.settings
-        now_t = now_local.time().replace(microsecond=0)
-        if in_window(now_t, s.fit_peak_start, s.fit_peak_end):
-            if s.fit_peak_cap_kwh <= 0:
-                credit = delta * s.fit_peak_rate
-            else:
-                remaining = max(s.fit_peak_cap_kwh - self.fit_peak_used_kwh, 0.0)
-                under_cap = min(delta, remaining)
-                over_cap = delta - under_cap
-                credit = under_cap * s.fit_peak_rate + over_cap * s.fit_default_rate
-            self.fit_peak_used_kwh += delta
+        ext = self._read_external_rate(self.settings.fit_entity)
+        if ext is not None:
+            credit = delta * ext
         else:
-            credit = delta * s.fit_default_rate
+            s = self.settings
+            now_t = now_local.time().replace(microsecond=0)
+            if in_window(now_t, s.fit_peak_start, s.fit_peak_end):
+                if s.fit_peak_cap_kwh <= 0:
+                    credit = delta * s.fit_peak_rate
+                else:
+                    remaining = max(s.fit_peak_cap_kwh - self.fit_peak_used_kwh, 0.0)
+                    under_cap = min(delta, remaining)
+                    over_cap = delta - under_cap
+                    credit = under_cap * s.fit_peak_rate + over_cap * s.fit_default_rate
+                self.fit_peak_used_kwh += delta
+            else:
+                credit = delta * s.fit_default_rate
         self.daily_export_credit += credit
-        self.total_export_credit += credit
+        if credit >= 0:
+            self.total_export_credit += credit
+        else:
+            self.total_electricity_cost += -credit
 
     def _update(self) -> None:
         if not self._ready:
@@ -577,4 +623,10 @@ class PricingTracker:
 
     @callback
     def _async_time_trigger(self, _now: datetime) -> None:
+        self._async_handle_update()
+
+    @callback
+    def _async_external_rate_changed(
+        self, _event: Event[EventStateChangedData]
+    ) -> None:
         self._async_handle_update()

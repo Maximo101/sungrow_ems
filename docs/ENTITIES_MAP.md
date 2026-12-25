@@ -1,6 +1,6 @@
-# Sungrow EMS — entity and register map (v0.2.7)
+# Sungrow EMS — entity and register map (v0.2.8)
 
-Every entity the integration creates, with the register (or formula) behind it. Updated for **v0.2.7** (added optional direct **AC22E-01** EV charger device over Modbus/TLS with 25 register sensors, 4 binary sensors and poll/connection diagnostics; monotonic drop-to-zero guard on lifetime `total_increasing` counters; SoH-adjusted battery usable energy; derived per-MPPT / per-phase AC power and inverter conversion loss; V1.1.17 SH-T HR `13018` and firmware sub-versions `13295–13324`; *Total EV charge energy* Riemann counter; guarded forced discharge `0xBB` sharing *Force charge state*; optional Battery & overnight load planner, Electricity pricing & cost tracker, and Free-energy window tracker).
+Every entity the integration creates, with the register (or formula) behind it. Updated for **v0.2.8** (added optional **Battery** / **Battery 2** stack devices sharing the inverter WiNet-S socket on `IR 10741–10749`, V1.1.17 Channel 2 meter `IR 13200–13207`, per-phase backup energy & non-EV house load sensors, hysteresis-guarded *Battery full* / *Battery at reserve* binary sensors, *Current tariff period* enum, numeric duration battery time estimates, dynamic/negative electricity pricing, Planner Phase 2 remaining-today solar & reset action, opt-in Export limitation / zero export and direct AC22E-01 TLS controls, and 11 built-in Lovelace cards).
 
 Supersedes the v0.1.10 map. What changed in 0.2.0:
 - **Daily consumption** is now the AC energy balance `PV + import − export − 13040 + 13026` (no efficiency factor). The v0.1.10 formula subtracted only PV charging (13012) and multiplied discharge by 0.85.
@@ -15,14 +15,15 @@ Supersedes the v0.1.10 map. What changed in 0.2.0:
 
 | Install | Entities (control off) | Enabled by default |
 |---|---|---|
-| Inverter + iHM + AC22E-01 | **265** (+2 with PVOutput = 267) | 132 |
-| Inverter + iHM | **234** (+2 with PVOutput = 236) | 114 |
-| Inverter + AC22E-01 | **205** (+2 with PVOutput = 207) | 96 |
-| Inverter only | **174** (+2 with PVOutput = 176) | 78 |
+| Inverter + iHM + AC22E-01 | **269** (+2 with PVOutput = 271) | 132 |
+| Inverter + iHM | **238** (+2 with PVOutput = 240) | 114 |
+| Inverter + AC22E-01 | **209** (+2 with PVOutput = 211) | 96 |
+| Inverter only | **178** (+2 with PVOutput = 180) | 78 |
 
-234 = 181 register sensors (103 + 32 inverter, 34 + 12 iHM) + 2 *Last successful poll* + 44 derived sensors + 5 binary sensors + 2 *Connection*.
-174 = 135 inverter register sensors + 1 poll + 33 derived (the 11 iHM-only ones are skipped) + 4 binary (no EV charger fault) + 1 connection.
+238 = 185 register sensors (107 + 32 inverter, 34 + 12 iHM) + 2 *Last successful poll* + 44 derived sensors + 5 binary sensors + 2 *Connection*.
+178 = 139 inverter register sensors + 1 poll + 33 derived (the 11 iHM-only ones are skipped) + 4 binary (no EV charger fault) + 1 connection.
 Adding the optional **AC22E-01** EV charger device adds **+31** entities (**18** enabled by default): 25 register sensors (22 input + 3 holding), 4 binary sensors, 1 *Connection* binary sensor, and 1 *Last successful poll* sensor.
+Adding optional **Battery** / **Battery 2** stack devices (`battery_unit > 0` / `battery_2_unit > 0`, sharing the inverter WiNet-S socket) adds **+9** entities per enabled stack (**8** enabled by default): 7 register sensors (`IR 10741–10749`), 1 *Connection* binary sensor, and 1 *Last successful poll* sensor (disabled by default).
 
 With **Enable free-energy window tracker** on, add 3 read-only entities on the iHM device (inverter device without an iHM): *Free energy active* (`binary_sensor`), *Free energy used* (`sensor`, kWh daily total), and *Free energy remaining* (`sensor`, kWh). Turning it off removes them from the registry again.
 
@@ -57,6 +58,7 @@ Generated from `registers.BLOCKS`. Every register belongs to exactly one block (
 | `inv_backup` | inverter | FC04 input | 5720–5734 | 15 | every poll | 11 |
 | `inv_system` | inverter | FC04 input | 13000–13047 | 48 | every poll | 34 |
 | `inv_faults` | inverter | FC04 input | 13050–13079 | 30 | every poll | 15 |
+| `inv_ch2_meter` | inverter | FC04 input | 13200–13207 | 8 | every poll | 4 (SH-T / SH-RT / SH-CX) |
 | `inv_fw_inverter` | inverter | FC04 input | 13250–13264 | 15 | 3600 s | 1 |
 | `inv_fw_comm` | inverter | FC04 input | 13265–13279 | 15 | 3600 s | 1 |
 | `inv_fw_battery` | inverter | FC04 input | 13280–13294 | 15 | 3600 s | 1 |
@@ -77,6 +79,8 @@ Generated from `registers.BLOCKS`. Every register belongs to exactly one block (
 | `ac22_config` | ac22 | FC04 input | 21262–21273 | 12 | 60 s | 6 |
 | `ac22_realtime` | ac22 | FC04 input | 21300–21322 | 23 | every poll | 13 |
 | `ac22_settings` | ac22 | FC03 holding | 21203–21212 | 10 | 60 s | 3 |
+| `bat_realtime` | battery | FC04 input | 10741–10749 | 9 | every poll | 7 (optional stack 1, shares inverter hub) |
+| `bat2_realtime` | battery_2 | FC04 input | 10741–10749 | 9 | every poll | 7 (optional stack 2, shares inverter hub) |
 
 "Every poll" = the coordinator's scan interval (default 10 s for all devices; AC22 follows `inverter_scan_interval`). Inverter settings are read every 300 s because protocol §1.2 rule 6 says read-write registers must not be read frequently through WiNet-S; after a verified write the value is pushed into the coordinator (`async_apply_write`) instead. Input 13050–13079 (fault words) and holding 13050–13100 (EMS settings) share addresses but are different tables; decoding keeps them apart.
 
