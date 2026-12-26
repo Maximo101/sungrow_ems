@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from datetime import timedelta
+from unittest.mock import patch
 
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import STATE_OFF, STATE_ON, STATE_UNAVAILABLE, STATE_UNKNOWN
@@ -722,25 +723,31 @@ async def test_device_registry_lookup_uses_two_arg_by_identifier_when_present(
     await _setup(hass, entry)
     dev_reg = dr.async_get(hass)
     calls: list[tuple[tuple[str, str], str]] = []
-    orig_get = dev_reg.async_get_device
+    orig_by_id = getattr(dev_reg, "async_get_device_by_identifier", None)
+
+    def _lookup(
+        identifier: tuple[str, str], config_entry_id: str
+    ) -> dr.DeviceEntry | None:
+        if orig_by_id is not None:
+            return orig_by_id(identifier, config_entry_id)
+        return dev_reg.async_get_device(identifiers={identifier})
 
     def _by_identifier(
         identifier: tuple[str, str], config_entry_id: str
     ) -> dr.DeviceEntry | None:
         calls.append((identifier, config_entry_id))
-        return orig_get(identifiers={identifier})
+        return _lookup(identifier, config_entry_id)
 
-    dev_reg.async_get_device_by_identifier = _by_identifier  # type: ignore[attr-defined]
-    try:
+    with patch.object(
+        dev_reg, "async_get_device_by_identifier", _by_identifier, create=True
+    ):
         inverter.set("mb_inverter_firmware", "PEARL-H_B000.V000.P069")
         entry.runtime_data.inverter._block_last_read.clear()
         await entry.runtime_data.inverter.async_refresh()
         await hass.async_block_till_done()
-    finally:
-        delattr(dev_reg, "async_get_device_by_identifier")
 
     assert calls == [((DOMAIN, f"{SERIAL}_inverter"), entry.entry_id)]
-    device = orig_get(identifiers={(DOMAIN, f"{SERIAL}_inverter")})
+    device = _lookup((DOMAIN, f"{SERIAL}_inverter"), entry.entry_id)
     assert device is not None
     assert device.sw_version == "PEARL-H_B000.V000.P069"
 

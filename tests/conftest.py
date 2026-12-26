@@ -255,6 +255,18 @@ def fake_modbus(
         yield
 
 
+@pytest.fixture(autouse=True, scope="session")
+def mock_bluetooth_adapters() -> Iterator[None]:
+    """Override pytest-homeassistant-custom-component's Bluetooth adapter mock.
+
+    pytest-homeassistant-custom-component 0.13.375 patches
+    ``habluetooth.util.recover_adapter``, which was removed in habluetooth 10.x.
+    sungrow_ems does not use Bluetooth, so a no-op session fixture avoids the
+    upstream mismatch across both old and new habluetooth releases.
+    """
+    yield
+
+
 @pytest.fixture(autouse=True)
 def auto_enable_custom_integrations(enable_custom_integrations: None) -> None:
     """Let Home Assistant load custom_components/sungrow_ems in tests."""

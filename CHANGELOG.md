@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+- **Python 3.14 / Home Assistant 2026.10+ CI test suite (`tests/conftest.py`, `tests/test_init.py`, `tests/test_planner.py`, `.github/workflows/validate.yml`):** Overrode `pytest-homeassistant-custom-component`'s unused `mock_bluetooth_adapters` session fixture (which failed against `habluetooth 10.x` after `habluetooth.util.recover_adapter` was removed), updated two test helpers to prefer `DeviceRegistry.async_get_device_by_identifier` over the deprecated `async_get_device`, and bumped `actions/setup-python` from `@v5` to `@v6` to clear the Node.js 20 deprecation warning.
+
 ## 0.2.8 (2026-12-26)
 
 ### Added

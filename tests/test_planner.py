@@ -469,8 +469,16 @@ async def test_device_diagnostics_separates_inverter_and_ihm(
     await hass.async_block_till_done()
 
     dev_reg = dr.async_get(hass)
-    inv_dev = dev_reg.async_get_device(identifiers={(DOMAIN, f"{SERIAL}_inverter")})
-    ihm_dev = dev_reg.async_get_device(identifiers={(DOMAIN, f"{SERIAL}_ihm")})
+    if hasattr(dev_reg, "async_get_device_by_identifier"):
+        inv_dev = dev_reg.async_get_device_by_identifier(
+            (DOMAIN, f"{SERIAL}_inverter"), entry.entry_id
+        )
+        ihm_dev = dev_reg.async_get_device_by_identifier(
+            (DOMAIN, f"{SERIAL}_ihm"), entry.entry_id
+        )
+    else:
+        inv_dev = dev_reg.async_get_device(identifiers={(DOMAIN, f"{SERIAL}_inverter")})
+        ihm_dev = dev_reg.async_get_device(identifiers={(DOMAIN, f"{SERIAL}_ihm")})
     assert inv_dev is not None
     assert ihm_dev is not None
 
