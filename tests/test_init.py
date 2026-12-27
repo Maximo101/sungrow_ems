@@ -48,7 +48,7 @@ async def test_setup_creates_all_entities_and_two_devices(
     assert entry.state is ConfigEntryState.LOADED
 
     entities = er.async_entries_for_config_entry(er.async_get(hass), entry.entry_id)
-    assert len(entities) == 238
+    assert len(entities) == 241
     assert {e.domain for e in entities} == {"sensor", "binary_sensor"}
     assert all(e.unique_id.endswith("_ems") for e in entities)
 

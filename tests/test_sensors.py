@@ -39,9 +39,9 @@ PACKAGE = Path(sensor_types.__file__).parent
 
 
 def test_entity_counts() -> None:
-    # 185 inverter+iHM + 25 AC22 + 7 battery + 7 battery_2 = 224 register sensors; 44 derived; 7 binary
+    # 185 inverter+iHM + 25 AC22 + 7 battery + 7 battery_2 = 224 register sensors; 47 derived; 7 binary
     assert len(SENSOR_DESCRIPTIONS) == 224 == len(REGISTERS_BY_KEY)
-    assert len(DERIVED_SENSORS) == 44
+    assert len(DERIVED_SENSORS) == 47
     assert len(BINARY_SENSORS) == 7
     keys = [d.key for d in (*SENSOR_DESCRIPTIONS, *DERIVED_SENSORS, *BINARY_SENSORS)]
     assert len(keys) == len(set(keys))
@@ -684,6 +684,7 @@ def test_backup_phase_energy_descriptions_are_three_phase_total_increasing() -> 
     for phase in ("a", "b", "c"):
         for key in (
             f"backup_phase_{phase}_energy",
+            f"backup_phase_{phase}_house_energy",
             f"daily_backup_phase_{phase}_energy",
         ):
             assert key in THREE_PHASE_KEYS
@@ -695,3 +696,92 @@ def test_backup_phase_energy_descriptions_are_three_phase_total_increasing() -> 
         house_key = f"backup_phase_{phase}_house_power"
         assert house_key in THREE_PHASE_KEYS
         assert by_key[house_key].entity_registry_enabled_default is False
+
+
+def test_backup_phase_house_energy_excludes_three_phase_ev(
+    hass: HomeAssistant,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from types import SimpleNamespace
+
+    from custom_components.sungrow_ems import derived as derived_mod
+    from custom_components.sungrow_ems.derived import (
+        BACKUP_PHASE_A_ENERGY,
+        BACKUP_PHASE_A_HOUSE_ENERGY,
+        BACKUP_PHASE_B_ENERGY,
+        BACKUP_PHASE_B_HOUSE_ENERGY,
+        BACKUP_PHASE_C_ENERGY,
+        BACKUP_PHASE_C_HOUSE_ENERGY,
+        DerivedEngine,
+    )
+    from custom_components.sungrow_ems.registers import Device
+
+    clock = {"t": 1000.0}
+    monkeypatch.setattr(
+        derived_mod, "time", SimpleNamespace(monotonic=lambda: clock["t"])
+    )
+
+    def _coord(values: dict[str, object]) -> SimpleNamespace:
+        return SimpleNamespace(
+            last_update_success=True,
+            data=SimpleNamespace(values=values, raw={}, updated={}),
+            async_add_listener=lambda _cb: lambda: None,
+        )
+
+    inv = _coord(
+        {
+            "mb_backup_phase_a_power": 5000.0,
+            "mb_backup_phase_b_power": 2000.0,
+            "mb_backup_phase_c_power": 3000.0,
+        }
+    )
+    ihm = _coord({"ihm_ev_charger_power": 3000.0})
+    ac22 = _coord({"ac22_charging_power": 9000.0, "ac22_phase_mode": "Three phase"})
+    entry = MockConfigEntry(domain="sungrow_ems", data={}, options={})
+
+    engine = DerivedEngine(hass, entry, inv, ihm, ac22=ac22)  # type: ignore[arg-type]
+    for key in (
+        BACKUP_PHASE_A_ENERGY,
+        BACKUP_PHASE_B_ENERGY,
+        BACKUP_PHASE_C_ENERGY,
+        BACKUP_PHASE_A_HOUSE_ENERGY,
+        BACKUP_PHASE_B_HOUSE_ENERGY,
+        BACKUP_PHASE_C_HOUSE_ENERGY,
+    ):
+        engine.mark_ready(key)
+
+    # First sample establishes baseline; advance 180 s (0.05 h, < 300 s max_gap)
+    # with 9 kW 3-phase EV (3 kW/phase).
+    clock["t"] += 180.0
+    engine._update(trigger=Device.INVERTER)
+
+    # Raw backup energy: A = 0.25 kWh, B = 0.10 kWh, C = 0.15 kWh
+    assert engine.meter_value(BACKUP_PHASE_A_ENERGY) == pytest.approx(0.25, abs=1e-4)
+    assert engine.meter_value(BACKUP_PHASE_B_ENERGY) == pytest.approx(0.10, abs=1e-4)
+    assert engine.meter_value(BACKUP_PHASE_C_ENERGY) == pytest.approx(0.15, abs=1e-4)
+
+    # House energy minus 3 kW/phase: A = (5-3)*0.05 = 0.10 kWh, B = 0.0, C = 0.0
+    assert engine.meter_value(BACKUP_PHASE_A_HOUSE_ENERGY) == pytest.approx(
+        0.10, abs=1e-4
+    )
+    assert engine.meter_value(BACKUP_PHASE_B_HOUSE_ENERGY) == pytest.approx(
+        0.0, abs=1e-4
+    )
+    assert engine.meter_value(BACKUP_PHASE_C_HOUSE_ENERGY) == pytest.approx(
+        0.0, abs=1e-4
+    )
+
+    # Switch AC22 to single-phase: EV is no longer subtracted on next 180 s interval.
+    ac22.data.values["ac22_phase_mode"] = "Single phase"
+    engine._update(trigger=Device.INVERTER)
+    clock["t"] += 180.0
+    engine._update(trigger=Device.INVERTER)
+    assert engine.meter_value(BACKUP_PHASE_A_HOUSE_ENERGY) == pytest.approx(
+        0.35, abs=1e-4
+    )
+    assert engine.meter_value(BACKUP_PHASE_B_HOUSE_ENERGY) == pytest.approx(
+        0.10, abs=1e-4
+    )
+    assert engine.meter_value(BACKUP_PHASE_C_HOUSE_ENERGY) == pytest.approx(
+        0.15, abs=1e-4
+    )

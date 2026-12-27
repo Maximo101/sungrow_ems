@@ -15,13 +15,13 @@ Supersedes the v0.1.10 map. What changed in 0.2.0:
 
 | Install | Entities (control off) | Enabled by default |
 |---|---|---|
-| Inverter + iHM + AC22E-01 | **269** (+2 with PVOutput = 271) | 132 |
-| Inverter + iHM | **238** (+2 with PVOutput = 240) | 114 |
-| Inverter + AC22E-01 | **209** (+2 with PVOutput = 211) | 96 |
-| Inverter only | **178** (+2 with PVOutput = 180) | 78 |
+| Inverter + iHM + AC22E-01 | **272** (+2 with PVOutput = 274) | 132 |
+| Inverter + iHM | **241** (+2 with PVOutput = 243) | 114 |
+| Inverter + AC22E-01 | **212** (+2 with PVOutput = 214) | 96 |
+| Inverter only | **181** (+2 with PVOutput = 183) | 78 |
 
-238 = 185 register sensors (107 + 32 inverter, 34 + 12 iHM) + 2 *Last successful poll* + 44 derived sensors + 5 binary sensors + 2 *Connection*.
-178 = 139 inverter register sensors + 1 poll + 33 derived (the 11 iHM-only ones are skipped) + 4 binary (no EV charger fault) + 1 connection.
+241 = 185 register sensors (107 + 32 inverter, 34 + 12 iHM) + 2 *Last successful poll* + 47 derived sensors + 5 binary sensors + 2 *Connection*.
+181 = 139 inverter register sensors + 1 poll + 36 derived (the 11 iHM-only ones are skipped) + 4 binary (no EV charger fault) + 1 connection.
 Adding the optional **AC22E-01** EV charger device adds **+31** entities (**18** enabled by default): 25 register sensors (22 input + 3 holding), 4 binary sensors, 1 *Connection* binary sensor, and 1 *Last successful poll* sensor.
 Adding optional **Battery** / **Battery 2** stack devices (`battery_unit > 0` / `battery_2_unit > 0`, sharing the inverter WiNet-S socket) adds **+9** entities per enabled stack (**8** enabled by default): 7 register sensors (`IR 10741–10749`), 1 *Connection* binary sensor, and 1 *Last successful poll* sensor (disabled by default).
 
@@ -333,6 +333,9 @@ Computed by `DerivedEngine` on every update of either coordinator and at local m
 | `backup_phase_a_energy` | `sensor.sungrow_ems_inverter_backup_phase_a_energy` | kWh | total_increasing | IR 5723 | `LeftRiemann` of `max(5723, 0)`; intervals > 300 s skipped. Restored across restarts; compatible with HA Energy Dashboard (`THREE_PHASE_KEYS`, disabled on 1-phase) |
 | `backup_phase_b_energy` | `sensor.sungrow_ems_inverter_backup_phase_b_energy` | kWh | total_increasing | IR 5724 | `LeftRiemann` of `max(5724, 0)` (as above; `THREE_PHASE_KEYS`, disabled on 1-phase) |
 | `backup_phase_c_energy` | `sensor.sungrow_ems_inverter_backup_phase_c_energy` | kWh | total_increasing | IR 5725 | `LeftRiemann` of `max(5725, 0)` (as above; `THREE_PHASE_KEYS`, disabled on 1-phase) |
+| `backup_phase_a_house_energy` | `sensor.sungrow_ems_inverter_backup_phase_a_house_energy` | kWh | total_increasing | IR 5723, EV power (AC22 21308 else iHM 8594) | `LeftRiemann` of `max(5723 − EV / 3, 0)` when 3-phase EV; intervals > 300 s skipped. Restored across restarts; avoids double-counting 3-phase EV in HA Energy Dashboard (`THREE_PHASE_KEYS`, disabled on 1-phase) |
+| `backup_phase_b_house_energy` | `sensor.sungrow_ems_inverter_backup_phase_b_house_energy` | kWh | total_increasing | IR 5724, EV power (AC22 21308 else iHM 8594) | `LeftRiemann` of `max(5724 − EV / 3, 0)` (as above; `THREE_PHASE_KEYS`, disabled on 1-phase) |
+| `backup_phase_c_house_energy` | `sensor.sungrow_ems_inverter_backup_phase_c_house_energy` | kWh | total_increasing | IR 5725, EV power (AC22 21308 else iHM 8594) | `LeftRiemann` of `max(5725 − EV / 3, 0)` (as above; `THREE_PHASE_KEYS`, disabled on 1-phase) |
 | `daily_backup_phase_a_energy` | `sensor.sungrow_ems_inverter_daily_backup_phase_a_energy` | kWh | total_increasing | `backup_phase_a_energy` | `DailyMeter` of `backup_phase_a_energy`; resets at local midnight, restored (`THREE_PHASE_KEYS`, disabled on 1-phase) |
 | `daily_backup_phase_b_energy` | `sensor.sungrow_ems_inverter_daily_backup_phase_b_energy` | kWh | total_increasing | `backup_phase_b_energy` | `DailyMeter` of `backup_phase_b_energy`; resets at local midnight, restored (`THREE_PHASE_KEYS`, disabled on 1-phase) |
 | `daily_backup_phase_c_energy` | `sensor.sungrow_ems_inverter_daily_backup_phase_c_energy` | kWh | total_increasing | `backup_phase_c_energy` | `DailyMeter` of `backup_phase_c_energy`; resets at local midnight, restored (`THREE_PHASE_KEYS`, disabled on 1-phase) |

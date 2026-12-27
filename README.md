@@ -95,7 +95,7 @@ Forced charge and forced discharge are intentionally exposed as **Home Assistant
 
 ## Key metrics
 
-A selection of the entities (some are disabled by default). With an iHomeManager there are 238 (178 without one), plus 31 with the optional **AC22E-01** EV charger device, 9 with the optional **Battery** stack device (`battery_unit`), 2 with PVOutput, 3 with Free-energy window, 9 with Electricity pricing, 5 with Overnight load planner, and 4 to 10 with control on. The full list is in [docs/ENTITIES_MAP.md](docs/ENTITIES_MAP.md). Home Assistant shows each entity with its device name in front, e.g. *SH10RS Daily PV generation*, *iHM Battery SoC*, or *AC22E-01 Charging power*. Entity IDs keep the `sungrow_ems_inverter_` / `sungrow_ems_ihomemanager_` / `sungrow_ems_ev_charger_` / `sungrow_ems_battery_` prefixes whatever the devices are called.
+A selection of the entities (some are disabled by default). With an iHomeManager there are 241 (181 without one), plus 31 with the optional **AC22E-01** EV charger device, 9 with the optional **Battery** stack device (`battery_unit`), 2 with PVOutput, 3 with Free-energy window, 9 with Electricity pricing, 5 with Overnight load planner, and 4 to 10 with control on. The full list is in [docs/ENTITIES_MAP.md](docs/ENTITIES_MAP.md). Home Assistant shows each entity with its device name in front, e.g. *SH10RS Daily PV generation*, *iHM Battery SoC*, or *AC22E-01 Charging power*. Entity IDs keep the `sungrow_ems_inverter_` / `sungrow_ems_ihomemanager_` / `sungrow_ems_ev_charger_` / `sungrow_ems_battery_` prefixes whatever the devices are called.
 
 | Metric | Entity | Unit | Source |
 |---|---|---|---|
@@ -119,6 +119,7 @@ A selection of the entities (some are disabled by default). With an iHomeManager
 | Where today's PV went (battery / home / grid) | `…inverter_battery_charged_from_pv_percentage`, `…inverter_daily_consumption_from_pv_percentage`, `…inverter_daily_export_to_grid_percentage` | % | Calculated |
 | EV charger power, status and cumulative energy (via iHM) | `…ihomemanager_ev_charger_power`, `…ihomemanager_ev_charger_status`, `…ihomemanager_total_ev_charge_energy` | W, text, kWh | iHM / Calculated |
 | AC22E-01 EV charger (optional direct device) | `sensor.sungrow_ems_ev_charger_charging_power`, `…ev_charger_session_energy`, `…ev_charger_total_charged_energy`, `binary_sensor.sungrow_ems_ev_charger_car_connected`, `…ev_charger_charging` | W, kWh, on/off | AC22E-01 |
+| Per-phase backup energy & EV-excluded house load (3-phase) | `…inverter_backup_phase_a_energy`, `…inverter_backup_phase_a_house_energy`, `…inverter_backup_phase_a_house_power` (A/B/C) | kWh, W | Calculated |
 | System status (decoded power flow) | `sensor.sungrow_ems_inverter_system_status` | text | Calculated |
 | Inverter state and temperature | `…inverter_running_state`, `…inverter_temperature` | text, °C | Inverter |
 | Grid voltage and frequency | `…ihomemanager_grid_voltage_a`, `…ihomemanager_grid_frequency` | V, Hz | iHM |

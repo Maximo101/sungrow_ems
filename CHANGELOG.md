@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+### Added
+- **EV-excluded per-phase backup house energy sensors (`derived.py`, `profiles.py`):** Added three restart-safe `total_increasing` cumulative kWh counters (`backup_phase_{a,b,c}_house_energy`, in `THREE_PHASE_KEYS` so enabled automatically on three-phase inverters and disabled by default on single-phase) integrating `max(backup_phase_power − EV / 3, 0)` when a three-phase EV charger is active (preferring AC22E-01 power and falling back to iHomeManager EV power). Allows adding Phase A, B and C alongside an EV charger in the Home Assistant Energy Dashboard *Individual devices* tab without double-counting EV energy.
+
 ### Fixed
 - **Python 3.14 / Home Assistant 2026.10+ CI test suite (`tests/conftest.py`, `tests/test_init.py`, `tests/test_planner.py`, `.github/workflows/validate.yml`):** Overrode `pytest-homeassistant-custom-component`'s unused `mock_bluetooth_adapters` session fixture (which failed against `habluetooth 10.x` after `habluetooth.util.recover_adapter` was removed), updated two test helpers to prefer `DeviceRegistry.async_get_device_by_identifier` over the deprecated `async_get_device`, and bumped `actions/setup-python` from `@v5` to `@v6` to clear the Node.js 20 deprecation warning.
 

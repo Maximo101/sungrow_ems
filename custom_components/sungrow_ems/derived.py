@@ -769,6 +769,9 @@ EV_CHARGE_CUMULATIVE = "ev_charge_cumulative"
 BACKUP_PHASE_A_ENERGY = "backup_phase_a_energy"
 BACKUP_PHASE_B_ENERGY = "backup_phase_b_energy"
 BACKUP_PHASE_C_ENERGY = "backup_phase_c_energy"
+BACKUP_PHASE_A_HOUSE_ENERGY = "backup_phase_a_house_energy"
+BACKUP_PHASE_B_HOUSE_ENERGY = "backup_phase_b_house_energy"
+BACKUP_PHASE_C_HOUSE_ENERGY = "backup_phase_c_house_energy"
 DAILY_BACKUP_PHASE_A_ENERGY = "daily_backup_phase_a_energy"
 DAILY_BACKUP_PHASE_B_ENERGY = "daily_backup_phase_b_energy"
 DAILY_BACKUP_PHASE_C_ENERGY = "daily_backup_phase_c_energy"
@@ -850,6 +853,15 @@ class DerivedEngine:
         self.backup_phase_a_energy = LeftRiemann(max_gap=INTEGRATION_MAX_GAP_SECONDS)
         self.backup_phase_b_energy = LeftRiemann(max_gap=INTEGRATION_MAX_GAP_SECONDS)
         self.backup_phase_c_energy = LeftRiemann(max_gap=INTEGRATION_MAX_GAP_SECONDS)
+        self.backup_phase_a_house_energy = LeftRiemann(
+            max_gap=INTEGRATION_MAX_GAP_SECONDS
+        )
+        self.backup_phase_b_house_energy = LeftRiemann(
+            max_gap=INTEGRATION_MAX_GAP_SECONDS
+        )
+        self.backup_phase_c_house_energy = LeftRiemann(
+            max_gap=INTEGRATION_MAX_GAP_SECONDS
+        )
         self.daily_backup_phase_a_energy = DailyMeter(max_delta=max_jump)
         self.daily_backup_phase_b_energy = DailyMeter(max_delta=max_jump)
         self.daily_backup_phase_c_energy = DailyMeter(max_delta=max_jump)
@@ -1049,26 +1061,49 @@ class DerivedEngine:
         ):
             self.ev_charge_cumulative.update(ev_charging_w, now)
 
-        for phase, cum_key, daily_key, cum_comp, daily_comp in (
+        ac22 = self._inputs(self.ac22)
+        ev_power_w = _f(ac22.get("ac22_charging_power"))
+        if ev_power_w is None:
+            ev_power_w = _f(ihm.get("ihm_ev_charger_power"))
+        ev_single_phase = ac22.get("ac22_phase_mode") == "Single phase"
+        ev_per_phase_w = (
+            0.0 if ev_power_w is None or ev_single_phase else max(ev_power_w, 0.0) / 3.0
+        )
+
+        for (
+            phase,
+            cum_key,
+            house_cum_key,
+            daily_key,
+            cum_comp,
+            house_cum_comp,
+            daily_comp,
+        ) in (
             (
                 "a",
                 BACKUP_PHASE_A_ENERGY,
+                BACKUP_PHASE_A_HOUSE_ENERGY,
                 DAILY_BACKUP_PHASE_A_ENERGY,
                 self.backup_phase_a_energy,
+                self.backup_phase_a_house_energy,
                 self.daily_backup_phase_a_energy,
             ),
             (
                 "b",
                 BACKUP_PHASE_B_ENERGY,
+                BACKUP_PHASE_B_HOUSE_ENERGY,
                 DAILY_BACKUP_PHASE_B_ENERGY,
                 self.backup_phase_b_energy,
+                self.backup_phase_b_house_energy,
                 self.daily_backup_phase_b_energy,
             ),
             (
                 "c",
                 BACKUP_PHASE_C_ENERGY,
+                BACKUP_PHASE_C_HOUSE_ENERGY,
                 DAILY_BACKUP_PHASE_C_ENERGY,
                 self.backup_phase_c_energy,
+                self.backup_phase_c_house_energy,
                 self.daily_backup_phase_c_energy,
             ),
         ):
@@ -1078,6 +1113,11 @@ class DerivedEngine:
                 trigger is Device.INVERTER or newly_ready == cum_key
             ):
                 cum_comp.update(bp_pos_w, now)
+            bp_house_w = None if bp_w is None else max(bp_w - ev_per_phase_w, 0.0)
+            if house_cum_key in ready and (
+                trigger is Device.INVERTER or newly_ready == house_cum_key
+            ):
+                house_cum_comp.update(bp_house_w, now)
             if daily_key in ready and cum_key in ready:
                 daily_comp.update(cum_comp.value, today)
 
@@ -1202,6 +1242,12 @@ class DerivedEngine:
                 return self.backup_phase_b_energy.value
             case "backup_phase_c_energy":
                 return self.backup_phase_c_energy.value
+            case "backup_phase_a_house_energy":
+                return self.backup_phase_a_house_energy.value
+            case "backup_phase_b_house_energy":
+                return self.backup_phase_b_house_energy.value
+            case "backup_phase_c_house_energy":
+                return self.backup_phase_c_house_energy.value
             case "daily_backup_phase_a_energy":
                 return (
                     self.daily_backup_phase_a_energy.value
@@ -1609,6 +1655,36 @@ DERIVED_SENSORS: tuple[SungrowDerivedSensorEntityDescription, ...] = (
         **_ENERGY,
     ),
     SungrowDerivedSensorEntityDescription(
+        key=BACKUP_PHASE_A_HOUSE_ENERGY,
+        name="Backup phase A house energy",
+        device=Device.INVERTER,
+        kind="integral",
+        entity_registry_enabled_default=False,
+        state_class=SensorStateClass.TOTAL_INCREASING,
+        icon="mdi:home-lightning-bolt",
+        **_ENERGY,
+    ),
+    SungrowDerivedSensorEntityDescription(
+        key=BACKUP_PHASE_B_HOUSE_ENERGY,
+        name="Backup phase B house energy",
+        device=Device.INVERTER,
+        kind="integral",
+        entity_registry_enabled_default=False,
+        state_class=SensorStateClass.TOTAL_INCREASING,
+        icon="mdi:home-lightning-bolt",
+        **_ENERGY,
+    ),
+    SungrowDerivedSensorEntityDescription(
+        key=BACKUP_PHASE_C_HOUSE_ENERGY,
+        name="Backup phase C house energy",
+        device=Device.INVERTER,
+        kind="integral",
+        entity_registry_enabled_default=False,
+        state_class=SensorStateClass.TOTAL_INCREASING,
+        icon="mdi:home-lightning-bolt",
+        **_ENERGY,
+    ),
+    SungrowDerivedSensorEntityDescription(
         key=DAILY_BACKUP_PHASE_A_ENERGY,
         name="Daily backup phase A energy",
         device=Device.INVERTER,
@@ -1963,6 +2039,9 @@ def async_build_derived_sensors(
         BACKUP_PHASE_A_ENERGY: engine.backup_phase_a_energy,
         BACKUP_PHASE_B_ENERGY: engine.backup_phase_b_energy,
         BACKUP_PHASE_C_ENERGY: engine.backup_phase_c_energy,
+        BACKUP_PHASE_A_HOUSE_ENERGY: engine.backup_phase_a_house_energy,
+        BACKUP_PHASE_B_HOUSE_ENERGY: engine.backup_phase_b_house_energy,
+        BACKUP_PHASE_C_HOUSE_ENERGY: engine.backup_phase_c_house_energy,
         DAILY_BACKUP_PHASE_A_ENERGY: engine.daily_backup_phase_a_energy,
         DAILY_BACKUP_PHASE_B_ENERGY: engine.daily_backup_phase_b_energy,
         DAILY_BACKUP_PHASE_C_ENERGY: engine.daily_backup_phase_c_energy,
