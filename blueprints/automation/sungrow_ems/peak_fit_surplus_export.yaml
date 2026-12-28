@@ -100,11 +100,13 @@ blueprint:
     dynamic_load_throttle:
       name: Dynamic load-based export throttling (optional)
       description: >-
-        When enabled, dynamically reduces forced discharge power during the peak
-        window whenever house load exceeds the threshold below (for example when
-        air conditioning is running) and ramps it back up when load drops.
-        Automatically starts fresh from maximum power each day and restores the
-        previous setting at cut-off.
+        When enabled, trims grid export whenever house load rises above the
+        threshold below (for example when air conditioning runs), while keeping
+        the battery discharge floor at or above current house load (rounded up
+        to the next 0.5 kW, up to Maximum forced discharge power) so the house
+        does not accidentally import from the grid. When off, the battery runs
+        at full discharge power, covering house load first and exporting the
+        remainder automatically.
       default: false
       selector:
         boolean:
@@ -121,8 +123,10 @@ blueprint:
     max_discharge_power_kw:
       name: Maximum forced discharge power
       description: >-
-        Normal forced discharge power when house load is at or below the
-        threshold (kW). Used when Dynamic load-based export throttling is on.
+        Total battery discharge setpoint (house load + grid export) when house
+        load is at or below the threshold (kW). Set at or above your peak
+        evening house load (within your inverter/battery rating) so heavy loads
+        stay covered without grid import. Only used when throttling is on.
       default: 10.0
       selector:
         number:
@@ -134,7 +138,9 @@ blueprint:
     min_discharge_power_kw:
       name: Minimum forced discharge power
       description: >-
-        Floor for dynamic load-based throttling when house load is heavy (kW).
+        Minimum total battery discharge floor (kW) when throttling is on. The
+        blueprint automatically raises this floor to cover current house load
+        (up to Maximum forced discharge power) so it will not cause grid import.
       default: 2.0
       selector:
         number:
@@ -146,8 +152,9 @@ blueprint:
     load_threshold_w:
       name: House load threshold
       description: >-
-        House load at or below this value runs at maximum forced discharge
-        power. Load above this value is subtracted from the discharge setpoint.
+        Baseline evening house load (W). At or below this value the battery
+        runs at Maximum forced discharge power; load above this value trims
+        export while still keeping the battery at or above current house load.
       default: 1500
       selector:
         number:
@@ -336,9 +343,12 @@ actions:
                   - variables:
                       initial_power_kw: >-
                         {% set load_w = states(load_power_entity) | float(0) %}
+                        {% set load_kw = [load_w / 1000.0, 0.0] | max %}
+                        {% set load_floor_kw = ((load_kw * 2) | round(0, 'ceil') / 2) %}
                         {% set excess_kw = [((load_w - (load_threshold_w | float(1500))) / 1000.0), 0.0] | max %}
                         {% set raw_kw = (max_discharge_power_kw | float(10.0)) - excess_kw %}
-                        {% set clamped = [[raw_kw, min_discharge_power_kw | float(2.0)] | max, max_discharge_power_kw | float(10.0)] | min %}
+                        {% set floor_kw = [min_discharge_power_kw | float(2.0), load_floor_kw] | max %}
+                        {% set clamped = [[raw_kw, floor_kw] | max, max_discharge_power_kw | float(10.0)] | min %}
                         {{ ((clamped * 2) | round(0) / 2) | round(1) }}
                   - action: sungrow_ems.force_discharge_start
                     data:
@@ -378,9 +388,12 @@ actions:
           - variables:
               target_kw: >-
                 {% set load_w = states(load_power_entity) | float(0) %}
+                {% set load_kw = [load_w / 1000.0, 0.0] | max %}
+                {% set load_floor_kw = ((load_kw * 2) | round(0, 'ceil') / 2) %}
                 {% set excess_kw = [((load_w - (load_threshold_w | float(1500))) / 1000.0), 0.0] | max %}
                 {% set raw_kw = (max_discharge_power_kw | float(10.0)) - excess_kw %}
-                {% set clamped = [[raw_kw, min_discharge_power_kw | float(2.0)] | max, max_discharge_power_kw | float(10.0)] | min %}
+                {% set floor_kw = [min_discharge_power_kw | float(2.0), load_floor_kw] | max %}
+                {% set clamped = [[raw_kw, floor_kw] | max, max_discharge_power_kw | float(10.0)] | min %}
                 {{ ((clamped * 2) | round(0) / 2) | round(1) }}
               current_kw: >-
                 {{ state_attr(force_charge_state_entity, 'power_kw')

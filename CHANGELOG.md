@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+- **Peak FiT blueprint dynamic throttling house-load floor (`blueprints/automation/sungrow_ems/peak_fit_surplus_export.yaml`):** Added a house-load safety floor (rounded up to the next `0.5 kW`, capped at `max_discharge_power_kw`) to `dynamic_load_throttle` so throttling trims grid export without dropping battery discharge below current house load and causing accidental peak-tariff grid import, and clarified the blueprint input descriptions.
+
 ## 0.2.9 (2026-12-29)
 
 ### Added

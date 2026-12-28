@@ -192,3 +192,27 @@ def test_peak_fit_blueprint_supports_dynamic_load_throttle() -> None:
     assert "throttle_check" in cond_tpl
     assert "dynamic_load_throttle" in cond_tpl
     assert "discharging" in cond_tpl
+
+    # Throttling must never set battery discharge below current house load
+    # (preventing accidental peak-tariff grid import during heavy AC load).
+    from jinja2 import Template
+
+    throttle_branch = config["actions"][0]["choose"][2]
+    target_tpl = Template(throttle_branch["sequence"][0]["variables"]["target_kw"])
+    ctx = {
+        "load_power_entity": "sensor.sungrow_ems_ihomemanager_load_power",
+        "load_threshold_w": 1500,
+        "max_discharge_power_kw": 14.0,
+        "min_discharge_power_kw": 2.0,
+    }
+    for load_w, expected_kw in [
+        (800, 14.0),  # below threshold -> max discharge
+        (4500, 11.0),  # moderate load -> export trimmed, 0 import
+        (8000, 8.0),  # heavy load -> floor matches load, 0 import
+        (12200, 12.5),  # AC spike -> rounded up to 0.5 kW above load, 0 import
+        (15000, 14.0),  # capped at max_discharge_power_kw
+    ]:
+        rendered_kw = float(
+            target_tpl.render(states=lambda _e, v=load_w: str(v), **ctx).strip()
+        )
+        assert rendered_kw == expected_kw, (load_w, rendered_kw, expected_kw)
