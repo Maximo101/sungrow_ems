@@ -183,3 +183,12 @@ def test_peak_fit_blueprint_supports_dynamic_load_throttle() -> None:
     PLATFORM_SCHEMA(config)
 
     assert "sungrow_ems.force_charge_set_power" in path.read_text(encoding="utf-8")
+
+    # Top-level condition must filter out idle 3-minute throttle ticks so
+    # last_triggered and traces are not polluted when not actively throttling.
+    conditions = config.get("conditions") or []
+    assert len(conditions) == 1
+    cond_tpl = conditions[0]["value_template"]
+    assert "throttle_check" in cond_tpl
+    assert "dynamic_load_throttle" in cond_tpl
+    assert "discharging" in cond_tpl

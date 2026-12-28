@@ -290,6 +290,13 @@ triggers:
     at: !input cutoff_time
     id: cutoff
 
+conditions:
+  - condition: template
+    value_template: >-
+      {{ (trigger.id | default('')) != 'throttle_check'
+         or (dynamic_load_throttle
+             and is_state(force_charge_state_entity, 'discharging')) }}
+
 actions:
   - choose:
       - conditions:
