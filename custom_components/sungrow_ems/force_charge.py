@@ -326,15 +326,11 @@ class ForceChargeManager:
                     "force_charge_mode",
                     "the iHM is in VPP mode (an external system controls it)",
                 )
-            if (
-                mode not in (IHM_MODE_SELF_CONSUMPTION, IHM_MODE_COMPULSORY)
-                and not self.controller.allow_unverified
-            ):
+            if mode not in (IHM_MODE_SELF_CONSUMPTION, IHM_MODE_COMPULSORY):
                 raise _invalid(
                     "force_charge_mode",
                     f"the iHM EMS mode code {mode} is not mapped, so restoring it is "
-                    "untested; switch to Self-consumption in the app first, or turn on "
-                    "'Allow unverified writes'",
+                    "untested; switch to Self-consumption in the app first",
                 )
         session.schedule = await self._read_schedule()
         session.ev_charger_mode = self.controller.value("ihm_charger_mode")

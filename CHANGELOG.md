@@ -1,13 +1,18 @@
 # Changelog
 
-## Unreleased
+## 0.2.9 (2026-12-29)
 
 ### Added
 - **EV-excluded per-phase backup house energy sensors (`derived.py`, `profiles.py`):** Added three restart-safe `total_increasing` cumulative kWh counters (`backup_phase_{a,b,c}_house_energy`, in `THREE_PHASE_KEYS` so enabled automatically on three-phase inverters and disabled by default on single-phase) integrating `max(backup_phase_power − EV / 3, 0)` when a three-phase EV charger is active (preferring AC22E-01 power and falling back to iHomeManager EV power). Allows adding Phase A, B and C alongside an EV charger in the Home Assistant Energy Dashboard *Individual devices* tab without double-counting EV energy.
 
 ### Fixed
+- **HTML-escape donut card colours before `innerHTML` (`frontend/sungrow-ems-cards.js`):** Escaped user-configured colour strings (`home_color`, `battery_color`, `export_color`, `self_sufficient_color`, `free_energy_color`, `purchased_color`) through `escapeHtml()` before interpolating them into SVG `stroke` and inline `style` attributes in `SungrowDonutBaseCard`, and extended `escapeHtml()` to escape single quotes (`&#39;`).
 - **Peak FiT blueprint 3-minute trace noise (`blueprints/automation/sungrow_ems/peak_fit_surplus_export.yaml`):** Added a top-level `conditions` guard so the 3-minute `throttle_check` trigger only runs when `dynamic_load_throttle` is enabled and `force_charge_state` is `discharging`, preventing empty ticks from updating `last_triggered` and overwriting automation traces.
 - **Python 3.14 / Home Assistant 2026.10+ CI test suite (`tests/conftest.py`, `tests/test_init.py`, `tests/test_planner.py`, `.github/workflows/validate.yml`):** Overrode `pytest-homeassistant-custom-component`'s unused `mock_bluetooth_adapters` session fixture (which failed against `habluetooth 10.x` after `habluetooth.util.recover_adapter` was removed), updated two test helpers to prefer `DeviceRegistry.async_get_device_by_identifier` over the deprecated `async_get_device`, and bumped `actions/setup-python` from `@v5` to `@v6` to clear the Node.js 20 deprecation warning.
+
+### Changed / Removed
+- **Removed unverified physical device writes (`profiles.py`, `writer.py`, `controller.py`, `number.py`, `select.py`, `__init__.py`, `config_flow.py`, `services.yaml`, `strings.json`):** Removed unverified write targets and their control entities until confirmed on hardware — AC22E-01 direct writes (`HR 21203` charge current, `HR 21211` start mode, `HR 21212` start on plug-in) and Export limitation writes (`iHM 8028`/`8031`, inverter `13087`/`13088`, and `sungrow_ems.set_export_limit` action) — along with the *Allow unverified writes* and legacy *AC22 unit ID* control options. All read-only AC22E-01 and export-limitation sensors remain, and retired control entities are automatically removed from the entity registry on startup.
+- **Documented live-verified writes & promoted `iHM 8048 = 0xA7` (`profiles.py`, `docs/TESTED_HARDWARE.md`):** Documented live hardware write tests (model, firmware, register/value written, and observed effect) in `docs/TESTED_HARDWARE.md`, including confirming that writing `0xA7` (*Time plan*) to `iHM HR 8048` on SH20T + iHM `P023` + AC22E-01 `LE-01.1E1.001.101.50` restores the saved Time plan schedule in iSolarCloud.
 
 ## 0.2.8 (2026-12-26)
 

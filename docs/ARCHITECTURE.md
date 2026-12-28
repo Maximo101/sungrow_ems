@@ -216,7 +216,7 @@ All state is in memory on the event loop, except what restore-state entities and
 - **Coordinators are independent.** The inverter, the optional iHM, and the optional AC22E-01 each have their own hub and timer.
 - **Pacing.** iHM: at least 1.0 s between transactions (`MIN_IHM_REQUEST_INTERVAL`), writes included. AC22E-01: 0.2 s (`AC22_REQUEST_INTERVAL`). Inverter: none.
 - **No background reconnects.** pymodbus is created with `retries=0` and `reconnect_delay=0`.
-- **AC22.** Direct AC22E-01 telemetry uses its own read-only hub (`use_tls=True`, port 516, unit 248). Opt-in *EV charge current* writes (`Ac22CurrentNumber`, HR 21203) still use the inverter hub with the configured `ac22_unit` (`device_id` override): no second WiNet-S connection.
+- **AC22.** Direct AC22E-01 telemetry uses its own read-only hub (`use_tls=True`, port 516, unit 248). Direct AC22E-01 writes are not exposed; EV charging mode is controlled through the iHomeManager (`HR 8048`).
 - **Writes** are serialised per register by the SafeWriter's per-target lock, which is held across the pre-read, write and read-back.
 - **Force charge** monitoring is a coordinator listener (`@callback`) plus an `async_call_later` timeout; finishing runs as a task guarded by `_finishing`.
 - **Derived engine** runs synchronously in coordinator listener callbacks; it does no I/O.
@@ -319,10 +319,9 @@ The Connection binary sensor goes off exactly when the coordinator raises `Updat
 | Model differences (phases, MPPTs, unsupported registers) by device type code | INV Table 10 and Table 3/4 remarks | `profiles.profile_for`: SH10RS 1 phase / 4 MPPT (`33042` unsupported); SH20T 3 phase / 3 MPPT (MPPT4 skipped, `13039` and `33042` unsupported, phase B/C enabled once) |
 | Behind an iHM the inverter runs External EMS (13050 = 3) | field observation | inverter 13050–13052 never written when an iHM is configured: both `SafeWriter` and `ForceChargeManager.async_start` refuse them, and no entity writes them |
 | iHM 8024: 1 Self-consumption, 5 Compulsory (app "Forced mode"); 4 VPP needs a heartbeat | iHM Table 4, §3.3.1 | VPP not allowed; AI mode / Time plan codes unknown, select shows `unknown` with `raw_code` / `raw_hex` attributes |
-| iHM 8048 codes 0xA4–0xA7 on SV930.001.00.P014 | site reads 2026-11-15 | Fast / ECO & fast / ECO & economic writable; 0xA7 needs "Allow unverified" |
+| iHM 8048 codes 0xA4–0xA7 on SV930.001.00.P014 / P023 | live-verified on SH20T + iHM `P023` + AC22E-01 | Fast / ECO & fast / ECO & economic / Time plan all writable (0xA7 confirmed to restore saved Time plan schedule; see `docs/TESTED_HARDWARE.md`) |
 | Backup reserve: on grid, SoC below it is emergency-charged up to it | INV §3.3.2 | `method: reserve` forced charge; the inverter holds the level itself |
 | AC22E-01 direct telemetry: Modbus TCP over TLS 1.2 (self-signed cert), port 516, unit 248, standard MBAP | live probe 2026-12-22 (`LE-01.1E1.001.101.50`) | optional 3rd read-only hub (`use_tls=True`, `CERT_NONE`, 0.2 s pacing); 4 blocks (`ac22_info`/`config`/`realtime`/`settings`) |
-| AC22 21203 output current ×0.1 A | community map (unverified) | needs an AC22 unit behind WiNet-S and "Allow unverified writes" |
 | Grid metering is done by the iHM | site wiring, INV note 1 | inverter meter-dependent registers off by default with an iHM |
 | 5214 battery power: + discharge, − charge | field use | derived split, PVOutput b1 sign flip, mock server |
 | Reported SoC runs 0 % at Min SoC to 100 % at Max SoC | observed | `battery_energy()` scales capacity by the SoC window |
@@ -361,8 +360,8 @@ Unique ID: `{entry_id}_{key}_ems`. Device identifier: `(sungrow_ems, f"{entry.un
 
 Ordered by impact. Items resolved in the final 0.2.0 are kept struck through for history.
 
-1. **Control hardware coverage:** `ihm_charger_mode`, `ihm_ems_mode`, `force_charge_start` (`ihm_compulsory` + auto-restore) and `force_discharge_start` (`ihm_compulsory` `0xBB` + reverse-order restore) are live-verified on SH20T + iHM `P023`. `method: reserve` (13100) and `8048 = 0xA7` time-plan restore remain optional/unverified on hardware.
-2. **iHM 8024 codes for the app's AI mode and Time plan are unknown.** They show as `unknown` with `raw_code` and `raw_hex` attributes; a forced charge refuses to start from an unmapped mode unless "Allow unverified writes" is on.
+1. **Control hardware coverage:** `ihm_charger_mode` (including `0xA7` Time plan restore), `ihm_ems_mode`, `force_charge_start` (`ihm_compulsory` + auto-restore) and `force_discharge_start` (`ihm_compulsory` `0xBB` + reverse-order restore + `force_charge_set_power`) are live-verified on SH20T + iHM `P023` (see `docs/TESTED_HARDWARE.md`). Unverified AC22 direct writes and export-limit writes have been removed until verified on hardware.
+2. **iHM 8024 codes for the app's AI mode and Time plan are unknown.** They show as `unknown` with `raw_code` and `raw_hex` attributes; a forced charge or discharge refuses to start from an unmapped mode.
 3. ~~Daily consumption formula under validation~~ — **resolved in 0.2.0**: `pv + import − export − 13040 + 13026`, no efficiency (validated within 1–2 % of the iHM load integral, 19–20 Nov 2026).
 4. ~~`discharge_efficiency` option obsolete~~ — **resolved in 0.2.0**: removed by the 1.3 → 1.4 migration.
 5. ~~`daily_battery_charge_from_grid` flickers by 0.1 kWh~~ — **resolved in 0.2.0**: never decreases within a day (`DerivedEngine._grid_charge_max`).

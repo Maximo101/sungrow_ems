@@ -43,12 +43,10 @@ from .const import (
     CONF_AC22_ENABLED,
     CONF_AC22_HOST,
     CONF_AC22_PORT,
-    CONF_AC22_UNIT,
     CONF_AC22_USE_TLS,
     CONF_BATTERY_2_UNIT,
     CONF_BATTERY_CAPACITY,
     CONF_BATTERY_UNIT,
-    CONF_CONTROL_ALLOW_UNVERIFIED,
     CONF_CONTROL_ENABLED,
     CONF_FAILURE_THRESHOLD,
     CONF_FORCE_CHARGE_TIMEOUT,
@@ -115,7 +113,6 @@ from .const import (
     CONF_TIMEOUT,
     DEFAULT_AC22_DEVICE_ID,
     DEFAULT_AC22_PORT,
-    DEFAULT_AC22_UNIT,
     DEFAULT_AC22_USE_TLS,
     DEFAULT_BATTERY_2_UNIT,
     DEFAULT_BATTERY_CAPACITY_OPTION,
@@ -1006,10 +1003,6 @@ class SungrowEmsOptionsFlow(_PVOutputSteps, OptionsFlowWithReload):
         if user_input is not None:
             self._control = {
                 CONF_CONTROL_ENABLED: True,
-                CONF_CONTROL_ALLOW_UNVERIFIED: bool(
-                    user_input.get(CONF_CONTROL_ALLOW_UNVERIFIED, False)
-                ),
-                CONF_AC22_UNIT: int(user_input.get(CONF_AC22_UNIT, DEFAULT_AC22_UNIT)),
                 CONF_FORCE_CHARGE_TIMEOUT: int(
                     user_input.get(
                         CONF_FORCE_CHARGE_TIMEOUT, DEFAULT_FORCE_CHARGE_TIMEOUT
@@ -1018,15 +1011,11 @@ class SungrowEmsOptionsFlow(_PVOutputSteps, OptionsFlowWithReload):
             }
             return await self._async_after_control()
         current = {
-            CONF_CONTROL_ALLOW_UNVERIFIED: False,
-            CONF_AC22_UNIT: DEFAULT_AC22_UNIT,
             CONF_FORCE_CHARGE_TIMEOUT: DEFAULT_FORCE_CHARGE_TIMEOUT,
             **control_options(self.config_entry.options),
         }
         schema = vol.Schema(
             {
-                vol.Required(CONF_CONTROL_ALLOW_UNVERIFIED): BooleanSelector(),
-                vol.Required(CONF_AC22_UNIT): _number(0, 247, 1),
                 vol.Required(CONF_FORCE_CHARGE_TIMEOUT): _number(
                     MIN_FORCE_CHARGE_TIMEOUT, MAX_FORCE_CHARGE_TIMEOUT, 5, "min"
                 ),
@@ -1441,8 +1430,6 @@ class SungrowEmsOptionsFlow(_PVOutputSteps, OptionsFlowWithReload):
 
 CONTROL_OPTION_KEYS: tuple[str, ...] = (
     CONF_CONTROL_ENABLED,
-    CONF_CONTROL_ALLOW_UNVERIFIED,
-    CONF_AC22_UNIT,
     CONF_FORCE_CHARGE_TIMEOUT,
 )
 

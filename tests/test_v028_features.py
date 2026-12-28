@@ -3,25 +3,15 @@
 from __future__ import annotations
 
 from datetime import datetime
-from unittest.mock import patch
 
-from homeassistant.config_entries import ConfigEntryState
 from homeassistant.core import HomeAssistant
-from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 import pytest
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
-from custom_components.sungrow_ems import controller as controller_mod
 from custom_components.sungrow_ems.const import (
-    CONF_AC22_DEVICE_ID,
-    CONF_AC22_ENABLED,
-    CONF_AC22_HOST,
-    CONF_AC22_PORT,
-    CONF_AC22_USE_TLS,
     CONF_BATTERY_2_UNIT,
     CONF_BATTERY_UNIT,
-    CONF_CONTROL_ALLOW_UNVERIFIED,
     CONF_CONTROL_ENABLED,
     CONF_IHM_DEVICE_ID,
     CONF_IHM_ENABLED,
@@ -37,6 +27,7 @@ from custom_components.sungrow_ems.const import (
     CONF_PRICING_FIT_ENTITY,
     CONF_PRICING_IMPORT_PRICE_ENTITY,
     DOMAIN,
+    UNIQUE_ID_SUFFIX,
 )
 from custom_components.sungrow_ems.diagnostics import (
     async_get_config_entry_diagnostics,
@@ -44,20 +35,8 @@ from custom_components.sungrow_ems.diagnostics import (
 )
 from custom_components.sungrow_ems.planner import compute_planner_metrics
 from custom_components.sungrow_ems.profiles import ModelFamily, profile_for
-from custom_components.sungrow_ems.writer import SafeWriter
 
 from .conftest import SERIAL, FakeDevice
-
-_CLOCK = [1000.0]
-
-
-def _fast_writer(*args, **kwargs):
-    async def _no_sleep(_s: float) -> None:
-        return None
-
-    kwargs["sleep"] = _no_sleep
-    kwargs["clock"] = lambda: _CLOCK[0]
-    return SafeWriter(*args, **kwargs)
 
 
 async def test_battery_pack_device_and_cleanup(
@@ -262,149 +241,33 @@ async def test_planner_remaining_solar_and_reset_action(
     assert planner.calibrator.samples == 0
 
 
-async def test_export_limit_control_and_zero_export_guard(
-    hass: HomeAssistant, entry: MockConfigEntry, ihm: FakeDevice
+async def test_retired_unverified_control_entities_removed_on_setup(
+    hass: HomeAssistant, entry: MockConfigEntry
 ) -> None:
-    """Export limitation refuses enabling at 0 % unless zero_export is explicit."""
-    ihm.words["holding"][8028] = 0x55
-    ihm.words["holding"][8031] = 0  # 0.0 %
+    """Retired export-limit and AC22 control entities are cleaned up on upgrade."""
     entry.add_to_hass(hass)
     hass.config_entries.async_update_entry(entry, options={CONF_CONTROL_ENABLED: True})
-    with patch.object(controller_mod, "SafeWriter", _fast_writer):
-        assert await hass.config_entries.async_setup(entry.entry_id)
-        await hass.async_block_till_done()
-
-        # Enabling without zero_export while ratio is 0 % must be refused.
-        with pytest.raises(ServiceValidationError):
-            await hass.services.async_call(
-                DOMAIN, "set_export_limit", {"enabled": True}, blocking=True
-            )
-
-        # Explicit zero_export sets 8031 = 0 and 8028 = 0xAA.
-        await hass.services.async_call(
-            DOMAIN,
-            "set_export_limit",
-            {"enabled": True, "zero_export": True},
-            blocking=True,
-        )
-        assert ihm.words["holding"][8028] == 0xAA
-        assert ihm.words["holding"][8031] == 0
-        assert (
-            hass.states.get("select.sungrow_ems_ihomemanager_export_limitation").state
-            == "Zero export"
-        )
-
-        # Setting positive ratio + enabled works cleanly.
-        _CLOCK[0] += 30.0
-        await hass.services.async_call(
-            DOMAIN,
-            "set_export_limit",
-            {"enabled": True, "ratio_percent": 50.0},
-            blocking=True,
-        )
-        assert ihm.words["holding"][8031] == 500
-        assert (
-            hass.states.get("select.sungrow_ems_ihomemanager_export_limitation").state
-            == "Enabled (limit)"
-        )
-
-        # Disabling writes 0x55.
-        _CLOCK[0] += 30.0
-        await hass.services.async_call(
-            DOMAIN, "set_export_limit", {"enabled": False}, blocking=True
-        )
-        assert ihm.words["holding"][8028] == 0x55
-
-
-async def test_direct_ac22_controls_and_three_phase_power_fix(
-    hass: HomeAssistant,
-    inverter: FakeDevice,
-    ihm: FakeDevice,
-    ac22: FakeDevice,
-) -> None:
-    """Direct AC22E-01 exposes unverified-gated controls and accurate 3-phase approx_power_w."""
-    # Simulate 3-phase SH20T + iHM P023 quirk (8554 = 0, 8555 = 415 V L-L).
-    inverter.words["input"][5000] = 0x0E26  # SH20T (3-phase)
-    inverter.words["input"][5019] = 2350  # 235.0 V phase A
-    ihm.words["input"][8554] = 0  # P023 quirk: stays 0 on 3-phase
-    ihm.words["input"][8555] = 4150  # 415.0 V line-to-line
-    ac22.words["input"][21225] = 3  # Three phase
-    ac22.words["input"][21302] = 2340  # 234.0 V phase A
-    ac22.words["input"][21263] = 320  # 32.0 A max
-    ac22.words["holding"][21203] = 160  # 16.0 A setpoint
-    ac22.words["holding"][21204] = 3
-    ac22.words["holding"][21211] = 1
-    ac22.words["holding"][21212] = 1
-
-    entry = MockConfigEntry(
-        domain=DOMAIN,
-        unique_id=SERIAL,
-        title="Sungrow SH20T",
-        data={
-            CONF_INVERTER_HOST: "inverter.test",
-            CONF_INVERTER_PORT: 502,
-            CONF_INVERTER_DEVICE_ID: 1,
-            CONF_IHM_ENABLED: True,
-            CONF_IHM_HOST: "ihm.test",
-            CONF_IHM_PORT: 503,
-            CONF_IHM_DEVICE_ID: 247,
-            CONF_AC22_ENABLED: True,
-            CONF_AC22_HOST: "ac22.test",
-            CONF_AC22_PORT: 516,
-            CONF_AC22_DEVICE_ID: 248,
-            CONF_AC22_USE_TLS: True,
-        },
-        options={
-            CONF_CONTROL_ENABLED: True,
-            CONF_CONTROL_ALLOW_UNVERIFIED: True,
-        },
+    registry = er.async_get(hass)
+    retired = (
+        ("number", "export_limit_ratio_control"),
+        ("number", "ac22_charge_current_control"),
+        ("select", "export_limit_mode_control"),
+        ("select", "ac22_start_mode_control"),
+        ("select", "ac22_start_on_plug_in_control"),
     )
-    entry.add_to_hass(hass)
-    with patch.object(controller_mod, "SafeWriter", _fast_writer):
-        assert await hass.config_entries.async_setup(entry.entry_id)
-        await hass.async_block_till_done()
-
-        assert entry.state is ConfigEntryState.LOADED
-        cur = hass.states.get("number.sungrow_ems_ev_charger_ev_charge_current")
-        assert cur is not None
-        assert cur.state == "16.0"
-        # 16 A * 234 V * 3 phases = 11232 W (not 415 V * 1 phase!)
-        assert cur.attributes["phases"] == 3
-        assert cur.attributes["approx_power_w"] == round(16.0 * 234.0 * 3)
-
-        # Write current, start mode, start on plug-in directly to AC22 hub.
-        await hass.services.async_call(
-            "number",
-            "set_value",
-            {
-                "entity_id": "number.sungrow_ems_ev_charger_ev_charge_current",
-                "value": 10.0,
-            },
-            blocking=True,
-        )
-        assert ac22.words["holding"][21203] == 100
-
-        await hass.services.async_call(
-            "select",
-            "select_option",
-            {
-                "entity_id": "select.sungrow_ems_ev_charger_ev_start_mode",
-                "option": "Stopped",
-            },
-            blocking=True,
-        )
-        assert ac22.words["holding"][21211] == 0
-
-        await hass.services.async_call(
-            "select",
-            "select_option",
-            {
-                "entity_id": "select.sungrow_ems_ev_charger_ev_start_on_plug_in",
-                "option": "Off",
-            },
-            blocking=True,
-        )
-        assert ac22.words["holding"][21212] == 0
+    created_ids = [
+        registry.async_get_or_create(
+            platform,
+            DOMAIN,
+            f"{entry.entry_id}_{key}{UNIQUE_ID_SUFFIX}",
+            config_entry=entry,
+        ).entity_id
+        for platform, key in retired
+    ]
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    for entity_id in created_ids:
+        assert registry.async_get(entity_id) is None
 
 
 def test_ch2_meter_profile_gate() -> None:
@@ -412,6 +275,3 @@ def test_ch2_meter_profile_gate() -> None:
     assert "inv_ch2_meter" not in profile_for(0xE26).skip_blocks  # SH20T
     assert "inv_ch2_meter" in profile_for(0xD1B).skip_blocks  # SH10RS
     assert profile_for(0xE26).family is ModelFamily.SH_T
-    # MG_RL / SH_RL exclude inverter_feed_in_limitation_ratio.
-    assert "inverter_feed_in_limitation_ratio" not in profile_for(0xD27).write_targets
-    assert "inverter_feed_in_limitation_ratio" in profile_for(0xE26).write_targets

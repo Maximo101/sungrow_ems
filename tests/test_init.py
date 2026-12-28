@@ -190,7 +190,6 @@ async def test_control_off_never_writes(
     assert set(hass.services.async_services().get(DOMAIN, {})) == {
         "pvoutput_push_now",
         "set_backup_reserve",
-        "set_export_limit",
         "force_charge_start",
         "force_charge_cancel",
         "force_charge_set_power",

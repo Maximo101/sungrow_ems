@@ -170,21 +170,16 @@ THREE_PHASE_KEYS: Final[frozenset[str]] = frozenset(
     }
 )
 
-#: Inverter write targets per family ([INV] Table 4 remarks). 13100, 13050-13052
-#: and 13087 carry no model exclusions; 13088 excludes MG5-12RL and SH3-10RL.
+#: Inverter write targets per family ([INV] Table 4 remarks). 13100 and
+#: 13050-13052 carry no model exclusions.
 _INVERTER_WRITES_ALL: Final = frozenset(
     {
         "backup_reserve_soc",
         "inverter_ems_mode",
         "inverter_charge_command",
         "inverter_charge_power",
-        "inverter_feed_in_limitation",
-        "inverter_feed_in_limitation_ratio",
     }
 )
-_INVERTER_WRITES_NO_RATIO: Final = _INVERTER_WRITES_ALL - {
-    "inverter_feed_in_limitation_ratio"
-}
 
 
 @lru_cache(maxsize=16)
@@ -237,8 +232,6 @@ def profile_for(device_type_code: int | None) -> ModelProfile:
         )
     if family is ModelFamily.UNKNOWN:
         writes: frozenset[str] = frozenset()
-    elif family in (ModelFamily.MG_RL, ModelFamily.SH_RL):
-        writes = _INVERTER_WRITES_NO_RATIO
     else:
         writes = _INVERTER_WRITES_ALL
     return ModelProfile(
@@ -377,31 +370,6 @@ _TARGETS: Final[tuple[WriteTarget, ...]] = (
         read_key="mb_charge_discharge_power",
         note="[INV] #30: 0-100 % of BDC rated power (IR 5628).",
     ),
-    WriteTarget(
-        key="inverter_feed_in_limitation",
-        device=WriteDevice.INVERTER,
-        address=13087,
-        dtype=DataType.U16,
-        allowed=frozenset({0xAA, 0x55}),
-        cooldown=15.0,
-        daily_budget=24,
-        read_key="mb_export_power_limitation",
-        note="[INV] Table 4 #41: 0xAA enable, 0x55 disable. No-iHM sites only.",
-    ),
-    WriteTarget(
-        key="inverter_feed_in_limitation_ratio",
-        device=WriteDevice.INVERTER,
-        address=13088,
-        dtype=DataType.U16,
-        scale=0.1,
-        unit="%",
-        min_value=0.0,
-        max_value=100.0,
-        cooldown=15.0,
-        daily_budget=24,
-        read_key="mb_feed_in_limitation_ratio",
-        note="[INV] Table 4 #42: 0-100.0 % (0-1000 x0.1 %). No-iHM sites only.",
-    ),
     # --- iHomeManager [IHM] Table 4 -------------------------------------------
     WriteTarget(
         key="ihm_ems_mode",
@@ -436,97 +404,23 @@ _TARGETS: Final[tuple[WriteTarget, ...]] = (
         note="U32 x0.1 kW low word first, FC16. Upper bound: IR 8149-8150.",
     ),
     WriteTarget(
-        key="ihm_feed_in_limitation",
-        device=WriteDevice.IHM,
-        address=8028,
-        dtype=DataType.U16,
-        allowed=frozenset({0xAA, 0x55}),
-        cooldown=15.0,
-        daily_budget=24,
-        evidence=Evidence.FIELD,
-        read_key="ihm_feed_in_limitation",
-        note="[IHM] Table 4 #4 (PDF says 1/0; live firmware uses 0xAA enable / 0x55 disable).",
-    ),
-    WriteTarget(
-        key="ihm_feed_in_limitation_ratio",
-        device=WriteDevice.IHM,
-        address=8031,
-        dtype=DataType.S16,
-        scale=0.1,
-        unit="%",
-        min_value=0.0,
-        max_value=100.0,
-        cooldown=15.0,
-        daily_budget=24,
-        read_key="ihm_feed_in_limitation_ratio",
-        note="[IHM] Table 4 #5: S16 0-100.0 % (0-1000 x0.1 %).",
-    ),
-    WriteTarget(
         key="ihm_charger_mode",
         device=WriteDevice.IHM,
         address=8048,
         dtype=DataType.U16,
-        allowed=frozenset({0xA4, 0xA5, 0xA6}),
-        allowed_unverified=frozenset({0xA7}),
+        allowed=frozenset({0xA4, 0xA5, 0xA6, 0xA7}),
         evidence=Evidence.FIELD,
         read_key="ihm_charger_mode",
-        note="Codes read on iHM SV930.001.00.P014 + AC22E-01 (PDF lists only "
-        "0xA0/0xA1). 0xA7 Time plan: unknown whether a write restores the "
-        "saved schedule, so it needs 'Allow unverified writes'.",
-    ),
-    # --- AC22 EV charger (direct TLS or behind WiNet-S; community map) ---------
-    WriteTarget(
-        key="ac22_charge_current",
-        device=WriteDevice.AC22,
-        address=21203,
-        dtype=DataType.U16,
-        scale=0.1,
-        unit="A",
-        min_value=6.0,
-        max_value=32.0,
-        cooldown=15.0,
-        daily_budget=200,
-        evidence=Evidence.UNVERIFIED,
-        read_key="ac22_charging_current_setpoint",
-        note="Output current setpoint, HR 21203 x0.1 A (wallbox community map). "
-        "Upper bound: rated current IR 21263. While the iHM manages the "
-        "charger it may overwrite this.",
-    ),
-    WriteTarget(
-        key="ac22_start_mode",
-        device=WriteDevice.AC22,
-        address=21211,
-        dtype=DataType.U16,
-        allowed=frozenset({0, 1, 2}),
-        cooldown=15.0,
-        daily_budget=48,
-        evidence=Evidence.UNVERIFIED,
-        read_key="ac22_start_mode",
-        note="Start mode, HR 21211 (0 = Stopped, 1 = Start with EMS, 2 = Start "
-        "by swiping; community map). Needs 'Allow unverified writes'.",
-    ),
-    WriteTarget(
-        key="ac22_start_on_plug_in",
-        device=WriteDevice.AC22,
-        address=21212,
-        dtype=DataType.U16,
-        allowed=frozenset({0, 1}),
-        cooldown=15.0,
-        daily_budget=48,
-        evidence=Evidence.UNVERIFIED,
-        read_key="ac22_start_on_plug_in",
-        note="Start charging on plug-in, HR 21212 (0 = Off, 1 = On; community "
-        "map). Needs 'Allow unverified writes'.",
+        note="Codes verified live on iHM SV930.001.00.P023 + AC22E-01 "
+        "LE-01.1E1.001.101.50 (PDF lists only 0xA0/0xA1). Writing 0xA7 "
+        "restores the saved Time plan schedule in iSolarCloud; see "
+        "docs/TESTED_HARDWARE.md.",
     ),
 )
 
 WRITE_TARGETS: Final[Mapping[str, WriteTarget]] = MappingProxyType(
     {t.key: t for t in _TARGETS}
 )
-
-#: Read-back registers for an AC22 (not in the coordinator's read map).
-AC22_RATED_CURRENT_ADDRESS: Final = 21263  # IR, U16 x0.1 A
-AC22_RATED_CURRENT_SCALE: Final = 0.1
 
 #: The iHM app modes that have a confirmed 8024 code. AI mode and Time plan
 #: are app features whose 8024 value is not documented: they show as

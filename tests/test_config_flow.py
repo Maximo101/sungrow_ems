@@ -156,15 +156,13 @@ async def test_options_turn_control_on_and_off(
     result = await hass.config_entries.options.async_configure(
         result["flow_id"],
         {
-            "control_allow_unverified": False,
-            "ac22_unit": 3,
             "force_charge_timeout": 120,
         },
     )
     await hass.async_block_till_done()
     assert result["type"] is FlowResultType.CREATE_ENTRY
     assert entry.options["control_enabled"] is True
-    assert entry.options["ac22_unit"] == 3
+    assert entry.options["force_charge_timeout"] == 120
     assert entry.runtime_data.controller is not None
     assert hass.states.get("number.sungrow_ems_inverter_backup_reserve") is not None
 
@@ -178,7 +176,7 @@ async def test_options_turn_control_on_and_off(
     await hass.async_block_till_done()
     assert result["type"] is FlowResultType.CREATE_ENTRY
     assert entry.options["control_enabled"] is False
-    assert entry.options["ac22_unit"] == 3  # kept for next time
+    assert entry.options["force_charge_timeout"] == 120  # kept for next time
     assert entry.runtime_data.controller is None
     assert hass.states.get("number.sungrow_ems_inverter_backup_reserve") is None
 

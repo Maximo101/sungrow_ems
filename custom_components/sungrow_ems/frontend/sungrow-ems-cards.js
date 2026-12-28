@@ -211,7 +211,8 @@
       .replace(/&/g, "&amp;")
       .replace(/</g, "&lt;")
       .replace(/>/g, "&gt;")
-      .replace(/"/g, "&quot;");
+      .replace(/"/g, "&quot;")
+      .replace(/'/g, "&#39;");
   }
 
   function openMoreInfo(el, entityId) {
@@ -340,7 +341,8 @@
       } else if (nonZero.length === 1) {
         const only = nonZero[0];
         const pct = Math.round(only.value);
-        svgSlices = `<circle cx="${cx}" cy="${cy}" r="${r}" fill="none" stroke="${only.color}" stroke-width="${strokeWidth}" class="slice" data-index="${only.idx}" data-entity="${escapeHtml(only.entity)}"><title>${escapeHtml(only.displayLabel)}: ${pct}%</title></circle>`;
+        const safeColor = escapeHtml(only.color);
+        svgSlices = `<circle cx="${cx}" cy="${cy}" r="${r}" fill="none" stroke="${safeColor}" stroke-width="${strokeWidth}" class="slice" data-index="${only.idx}" data-entity="${escapeHtml(only.entity)}"><title>${escapeHtml(only.displayLabel)}: ${pct}%</title></circle>`;
         if (showSliceLabels) {
           const pos = polarToCartesian(cx, cy, r, 180);
           svgLabels = `<text x="${pos.x.toFixed(1)}" y="${pos.y.toFixed(1)}" text-anchor="middle" dominant-baseline="central" class="slice-label">${pct}</text>`;
@@ -357,7 +359,7 @@
 
           if (endAngle > startAngle) {
             const pathD = describeDonutArc(cx, cy, r, startAngle, endAngle);
-            svgSlices += `<path d="${pathD}" fill="none" stroke="${slice.color}" stroke-width="${strokeWidth}" class="slice" data-index="${slice.idx}" data-entity="${escapeHtml(slice.entity)}"><title>${escapeHtml(slice.displayLabel)}: ${pct}%</title></path>`;
+            svgSlices += `<path d="${pathD}" fill="none" stroke="${escapeHtml(slice.color)}" stroke-width="${strokeWidth}" class="slice" data-index="${slice.idx}" data-entity="${escapeHtml(slice.entity)}"><title>${escapeHtml(slice.displayLabel)}: ${pct}%</title></path>`;
           }
           if (showSliceLabels && sweep >= 22) {
             const pos = polarToCartesian(cx, cy, r, midAngle);
@@ -371,13 +373,14 @@
       const statsHtml = values
         .map((v, idx) => {
           const numStr = v.value !== null ? String(Math.round(v.value)) : "--";
+          const safeColor = escapeHtml(v.color);
           return `
             <div class="stat" data-index="${idx}" data-entity="${escapeHtml(v.entity)}" title="${escapeHtml(v.displayLabel)}">
-              <div class="stat-value" style="color:${v.color}">
+              <div class="stat-value" style="color:${safeColor}">
                 <span class="num">${numStr}</span><span class="unit">%</span>
               </div>
               <div class="stat-label">
-                <span class="dot" style="background:${v.color}"></span>
+                <span class="dot" style="background:${safeColor}"></span>
                 <span class="label-text">${escapeHtml(v.displayLabel)}</span>
               </div>
             </div>

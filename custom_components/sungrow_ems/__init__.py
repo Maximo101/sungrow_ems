@@ -44,24 +44,19 @@ import voluptuous as vol
 from .const import (
     AC22_REQUEST_INTERVAL,
     ATTR_CONFIG_ENTRY_ID,
-    ATTR_ENABLED,
     ATTR_METHOD,
     ATTR_PERCENT,
     ATTR_POWER_KW,
-    ATTR_RATIO_PERCENT,
     ATTR_RESET_CALIBRATION,
     ATTR_TARGET_SOC,
     ATTR_TIMEOUT_MINUTES,
-    ATTR_ZERO_EXPORT,
     CONF_AC22_DEVICE_ID,
     CONF_AC22_ENABLED,
     CONF_AC22_HOST,
     CONF_AC22_PORT,
-    CONF_AC22_UNIT,
     CONF_AC22_USE_TLS,
     CONF_BATTERY_2_UNIT,
     CONF_BATTERY_UNIT,
-    CONF_CONTROL_ALLOW_UNVERIFIED,
     CONF_CONTROL_ENABLED,
     CONF_DISCHARGE_EFFICIENCY,
     CONF_FAILURE_THRESHOLD,
@@ -86,7 +81,6 @@ from .const import (
     DEFAULT_AC22_DEVICE_ID,
     DEFAULT_AC22_PORT,
     DEFAULT_AC22_SCAN_INTERVAL,
-    DEFAULT_AC22_UNIT,
     DEFAULT_AC22_USE_TLS,
     DEFAULT_BATTERY_2_UNIT,
     DEFAULT_BATTERY_UNIT,
@@ -117,7 +111,6 @@ from .const import (
     SERVICE_PLANNER_RESET_PROFILE,
     SERVICE_PVOUTPUT_PUSH_NOW,
     SERVICE_SET_BACKUP_RESERVE,
-    SERVICE_SET_EXPORT_LIMIT,
     UNIQUE_ID_SUFFIX,
     UNSUPPORTED_RETRY_SECONDS,
 )
@@ -191,16 +184,6 @@ _FORCE_SET_POWER_SCHEMA = vol.Schema(
         vol.Required(ATTR_POWER_KW): vol.All(
             vol.Coerce(float), vol.Range(min=0.1, max=50)
         ),
-    }
-)
-_SET_EXPORT_LIMIT_SCHEMA = vol.Schema(
-    {
-        vol.Optional(ATTR_CONFIG_ENTRY_ID): cv.string,
-        vol.Required(ATTR_ENABLED): cv.boolean,
-        vol.Optional(ATTR_RATIO_PERCENT): vol.All(
-            vol.Coerce(float), vol.Range(min=0.0, max=100.0)
-        ),
-        vol.Optional(ATTR_ZERO_EXPORT, default=False): cv.boolean,
     }
 )
 _PLANNER_RESET_SCHEMA = vol.Schema(
@@ -403,14 +386,6 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
             direction=Direction.DISCHARGE
         )
 
-    async def _async_set_export_limit(call: ServiceCall) -> None:
-        controller = _controllers(call)[0]
-        await controller.async_set_export_limit(
-            enabled=bool(call.data[ATTR_ENABLED]),
-            ratio_percent=call.data.get(ATTR_RATIO_PERCENT),
-            zero_export=bool(call.data.get(ATTR_ZERO_EXPORT, False)),
-        )
-
     async def _async_planner_reset_profile(call: ServiceCall) -> None:
         wanted: str | None = call.data.get(ATTR_CONFIG_ENTRY_ID)
         found = [
@@ -439,12 +414,6 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
         SERVICE_SET_BACKUP_RESERVE,
         _async_set_reserve,
         schema=_SET_RESERVE_SCHEMA,
-    )
-    hass.services.async_register(
-        DOMAIN,
-        SERVICE_SET_EXPORT_LIMIT,
-        _async_set_export_limit,
-        schema=_SET_EXPORT_LIMIT_SCHEMA,
     )
     hass.services.async_register(
         DOMAIN,
@@ -761,10 +730,6 @@ async def async_setup_entry(hass: HomeAssistant, entry: SungrowEmsConfigEntry) -
             hass,
             entry,
             runtime,
-            allow_unverified=bool(
-                get_option(entry, CONF_CONTROL_ALLOW_UNVERIFIED, False)
-            ),
-            ac22_unit=int(get_option(entry, CONF_AC22_UNIT, DEFAULT_AC22_UNIT)),
             force_charge_timeout=int(
                 get_option(
                     entry, CONF_FORCE_CHARGE_TIMEOUT, DEFAULT_FORCE_CHARGE_TIMEOUT
@@ -878,17 +843,8 @@ def _remove_stale_control_entities(
     if controller is not None:
         keep = {
             "backup_reserve_soc_control",
-            "export_limit_ratio_control",
-            "export_limit_mode_control",
             "force_charge_state",
         }
-        if controller.has_ac22:
-            keep.add("ac22_charge_current_control")
-        if runtime.ac22 is not None:
-            keep |= {
-                "ac22_start_mode_control",
-                "ac22_start_on_plug_in_control",
-            }
         if runtime.ihm is not None:
             keep |= {"ihm_ems_mode_control", "ihm_charger_mode_control"}
     registry = er.async_get(hass)

@@ -73,7 +73,6 @@ def setup():
         {
             WriteDevice.INVERTER: Endpoint(inv, 1),
             WriteDevice.IHM: Endpoint(ihm, 247),
-            WriteDevice.AC22: Endpoint(inv, 3),
         },
         profile=lambda: profile["p"],
         healthy=lambda d: healthy.get(d, True),
@@ -103,10 +102,20 @@ async def test_write_verifies_and_skips_unchanged(setup) -> None:
 
 
 async def test_allowlist_bounds_and_codes(setup) -> None:
-    writer, inv, *_ = setup
+    writer, inv, ihm, *_ = setup
     with pytest.raises(WriteRefused) as err:
         await writer.async_write("mb_max_soc", 90)
     assert err.value.reason == "not_allowlisted"
+    for removed in (
+        "ihm_feed_in_limitation",
+        "ihm_feed_in_limitation_ratio",
+        "ac22_charge_current",
+        "ac22_start_mode",
+        "ac22_start_on_plug_in",
+    ):
+        with pytest.raises(WriteRefused) as err:
+            await writer.async_write(removed, 1)
+        assert err.value.reason == "not_allowlisted"
     with pytest.raises(WriteRefused) as err:
         await writer.async_write("backup_reserve_soc", 101)
     assert err.value.reason == "out_of_range"
@@ -117,17 +126,10 @@ async def test_allowlist_bounds_and_codes(setup) -> None:
     with pytest.raises(WriteRefused) as err:
         await writer.async_write("ihm_ems_mode", 4)  # VPP needs a heartbeat
     assert err.value.reason == "invalid_value"
-    with pytest.raises(WriteRefused) as err:
-        await writer.async_write("ihm_charger_mode", 0xA7)
-    assert err.value.reason == "unverified"
-    with pytest.raises(WriteRefused) as err:
-        await writer.async_write("ac22_charge_current", 16)
-    assert err.value.reason == "unverified"
     assert inv.writes == []
-
-    writer.allow_unverified = True
-    await writer.async_write("ac22_charge_current", 16.04)
-    assert inv.writes == [(21203, [160], 3)]  # 0.1 A resolution, unit 3
+    # 0xA7 (Time plan) is hardware-verified and allowed without an unverified flag.
+    await writer.async_write("ihm_charger_mode", 0xA7)
+    assert ihm.writes == [(8048, [0xA7], 247)]
 
 
 async def test_u32_low_word_first_fc16(setup) -> None:

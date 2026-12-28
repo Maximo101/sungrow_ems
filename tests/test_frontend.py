@@ -94,6 +94,15 @@ def test_cards_bundle_defines_all_cards_and_valid_entity_ids() -> None:
     assert 'name: "phase_b_label"' in source
     assert 'name: "phase_c_label"' in source
 
+    # Donut card colours from card config must be HTML-escaped before innerHTML.
+    assert 'stroke="${only.color}"' not in source
+    assert 'stroke="${slice.color}"' not in source
+    assert 'style="color:${v.color}"' not in source
+    assert 'style="background:${v.color}"' not in source
+    assert "escapeHtml(only.color)" in source
+    assert "escapeHtml(slice.color)" in source
+    assert "escapeHtml(v.color)" in source
+
     # Cross-check every quoted sungrow_ems sensor ID in DEFAULT_ENTITIES against
     # docs/ENTITIES_MAP.md so typos are caught automatically.
     entities_map = (

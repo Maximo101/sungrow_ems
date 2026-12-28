@@ -22,8 +22,6 @@ from pytest_homeassistant_custom_component.common import (
 
 from custom_components.sungrow_ems import controller as controller_mod
 from custom_components.sungrow_ems.const import (
-    CONF_AC22_UNIT,
-    CONF_CONTROL_ALLOW_UNVERIFIED,
     CONF_CONTROL_ENABLED,
     CONF_FORCE_CHARGE_TIMEOUT,
     DOMAIN,
@@ -37,7 +35,6 @@ RESERVE = "number.sungrow_ems_inverter_backup_reserve"
 EMS_MODE = "select.sungrow_ems_ihomemanager_energy_management_mode"
 EV_MODE = "select.sungrow_ems_ihomemanager_ev_charger_mode"
 FC_STATE = "sensor.sungrow_ems_ihomemanager_force_charge_state"
-AC22 = "number.sungrow_ems_ihomemanager_ev_charge_current"
 
 
 async def _no_sleep(_seconds: float) -> None:
@@ -127,7 +124,6 @@ async def test_control_entities_and_reserve(
     assert hass.states.get(EMS_MODE).state == "Self-consumption"
     assert hass.states.get(EV_MODE).state == "Time plan"
     assert hass.states.get(FC_STATE).state == "idle"
-    assert hass.states.get(AC22) is None  # no AC22 unit configured
 
     await hass.services.async_call(
         "number", "set_value", {"entity_id": RESERVE, "value": 10}, blocking=True
@@ -156,7 +152,7 @@ async def test_control_entities_and_reserve(
     assert len(inverter.writes) == 1
 
 
-async def test_selects(hass: HomeAssistant, ihm: FakeDevice) -> None:
+async def test_selects(hass: HomeAssistant, ihm: FakeDevice, clock: Clock) -> None:
     entry = _entry()
     await _setup(hass, entry)
     await hass.services.async_call(
@@ -167,14 +163,16 @@ async def test_selects(hass: HomeAssistant, ihm: FakeDevice) -> None:
     )
     assert _writes(ihm) == [(8048, [0xA4])]
     assert hass.states.get(EV_MODE).state == "Fast charging"
-    # Time plan is shown but needs "Allow unverified writes".
-    with pytest.raises(ServiceValidationError, match="unverified"):
-        await hass.services.async_call(
-            "select",
-            "select_option",
-            {"entity_id": EV_MODE, "option": "Time plan"},
-            blocking=True,
-        )
+    # Time plan (0xA7) is hardware-verified and directly selectable.
+    clock.t += 30
+    await hass.services.async_call(
+        "select",
+        "select_option",
+        {"entity_id": EV_MODE, "option": "Time plan"},
+        blocking=True,
+    )
+    assert _writes(ihm)[-1] == (8048, [0xA7])
+    assert hass.states.get(EV_MODE).state == "Time plan"
     await hass.services.async_call(
         "select",
         "select_option",
@@ -385,35 +383,6 @@ async def test_unknown_model_refuses_inverter_writes(
             DOMAIN, "set_backup_reserve", {"percent": 10}, blocking=True
         )
     assert inverter.writes == []
-
-
-async def test_ac22_current_needs_unverified(
-    hass: HomeAssistant, inverter: FakeDevice
-) -> None:
-    inverter.words["holding"][21203] = 160
-    inverter.words["input"][21263] = 320
-    entry = _entry(**{CONF_AC22_UNIT: 3})
-    await _setup(hass, entry)
-    state = hass.states.get(AC22)
-    assert state is not None and float(state.state) == 16.0
-    assert state.attributes["max"] == 32.0
-    reg_entry = er.async_get(hass).async_get(AC22)
-    assert reg_entry is not None
-    assert reg_entry.entity_category == "config"
-    with pytest.raises(ServiceValidationError, match="unverified"):
-        await hass.services.async_call(
-            "number", "set_value", {"entity_id": AC22, "value": 20}, blocking=True
-        )
-    hass.config_entries.async_update_entry(
-        entry,
-        options={**entry.options, CONF_CONTROL_ALLOW_UNVERIFIED: True},
-    )
-    await hass.config_entries.async_reload(entry.entry_id)
-    await hass.async_block_till_done()
-    await hass.services.async_call(
-        "number", "set_value", {"entity_id": AC22, "value": 20}, blocking=True
-    )
-    assert (21203, [200], 3) in inverter.writes  # unit 3 on the inverter socket
 
 
 async def test_three_phase_profile(

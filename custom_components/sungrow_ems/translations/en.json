@@ -216,7 +216,7 @@
           "free_energy_enabled": "Track grid import during a daily free-energy or capped off-peak window and expose a Free energy active binary sensor plus Used and Remaining sensors. Read-only and purely local.",
           "pricing_enabled": "Track live electricity import prices, feed-in tariffs, daily and yesterday net costs (including daily supply charge), and cumulative cost/credit totals using Home Assistant's configured currency. Read-only and purely local.",
           "planner_enabled": "Learn hourly household load (excluding EV charging), optionally read external solar forecast entities (such as Solcast PV Forecast), and calculate required overnight SoC, exportable battery surplus and estimated sunrise SoC. Read-only and purely local.",
-          "control_enabled": "Off by default: the integration only reads. When on, a small set of settings can be written (Backup reserve, iHM energy management mode, EV charger mode, AC22 charge current, forced charge). Every write is range-checked, rate-limited, skipped when nothing changes and read back to confirm. The next step has the control settings.",
+          "control_enabled": "Off by default: the integration only reads. When on, a small set of settings can be written (Backup reserve, iHM energy management mode, EV charger mode, forced charge/discharge). Every write is range-checked, rate-limited, skipped when nothing changes and read back to confirm. The next step has the control settings.",
           "pvoutput_enabled": "Upload solar and consumption data to PVOutput.org. When on, the next steps ask for the account, schedule and values."
         }
       },
@@ -314,13 +314,9 @@
         "title": "Control",
         "description": "Writes change settings on your inverter and iHomeManager. Only the settings listed in the README can be written, and only within their documented ranges. Settings changed here also change in the iSolarCloud app.",
         "data": {
-          "control_allow_unverified": "Allow unverified writes",
-          "ac22_unit": "AC22 unit ID behind the WiNet-S",
           "force_charge_timeout": "Forced charge time limit"
         },
         "data_description": {
-          "control_allow_unverified": "Also allow writes that are not in Sungrow's protocol documents or not yet confirmed on hardware: the AC22 charge current and the EV charger's Time plan mode. Leave off unless you are testing them.",
-          "ac22_unit": "Legacy fallback: unit ID of an AC22 in the WiNet-S web device list (0 = off). Leave at 0 if you configured the AC22E-01 directly over Modbus/TLS.",
           "force_charge_timeout": "A forced charge is stopped and the previous settings are restored after this many minutes, even if the target is not reached."
         }
       },
@@ -619,28 +615,6 @@
         "config_entry_id": {
           "name": "Config entry",
           "description": "The Sungrow EMS entry. Only needed when more than one has control enabled."
-        }
-      }
-    },
-    "set_export_limit": {
-      "name": "Set export limit",
-      "description": "Enables or disables feed-in limitation (iHM 8028/8031 or inverter 13087/13088 without an iHM) or activates zero export. Refuses to enable while the ratio is 0 % unless zero_export is true. Needs Enable control.",
-      "fields": {
-        "config_entry_id": {
-          "name": "Config entry",
-          "description": "The Sungrow EMS entry. Only needed when more than one has control enabled."
-        },
-        "enabled": {
-          "name": "Enable limit",
-          "description": "Turn feed-in limitation on (true) or off (false)."
-        },
-        "ratio_percent": {
-          "name": "Export limit ratio",
-          "description": "Optional export limit ratio in % (0–100)."
-        },
-        "zero_export": {
-          "name": "Zero export",
-          "description": "Explicitly set ratio to 0 % and enable feed-in limitation (for negative feed-in tariff curtailment)."
         }
       }
     },

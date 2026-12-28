@@ -204,8 +204,6 @@ _INVERTER_EMS_TARGETS: Final[frozenset[str]] = frozenset(
         "inverter_ems_mode",
         "inverter_charge_command",
         "inverter_charge_power",
-        "inverter_feed_in_limitation",
-        "inverter_feed_in_limitation_ratio",
     }
 )
 

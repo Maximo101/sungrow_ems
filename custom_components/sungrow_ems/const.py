@@ -257,22 +257,14 @@ ATTR_CONFIG_ENTRY_ID: Final = "config_entry_id"
 # Control (opt-in, off by default). Stored in entry.options.
 # ---------------------------------------------------------------------------
 CONF_CONTROL_ENABLED: Final = "control_enabled"
-#: Also allow write targets / values that only come from community maps or
-#: are not confirmed on hardware (AC22 current, EV charger "Time plan").
-CONF_CONTROL_ALLOW_UNVERIFIED: Final = "control_allow_unverified"
-#: Unit ID of the AC22 behind the inverter's WiNet-S (see the WiNet-S web
-#: device list). 0 = no AC22 current control.
-CONF_AC22_UNIT: Final = "ac22_unit"
 #: Longest forced charge before it is stopped and settings are restored.
 CONF_FORCE_CHARGE_TIMEOUT: Final = "force_charge_timeout"
 
-DEFAULT_AC22_UNIT: Final = 0
 DEFAULT_FORCE_CHARGE_TIMEOUT: Final = 240  # minutes
 MIN_FORCE_CHARGE_TIMEOUT: Final = 10
 MAX_FORCE_CHARGE_TIMEOUT: Final = 720
 
 SERVICE_SET_BACKUP_RESERVE: Final = "set_backup_reserve"
-SERVICE_SET_EXPORT_LIMIT: Final = "set_export_limit"
 SERVICE_FORCE_CHARGE_START: Final = "force_charge_start"
 SERVICE_FORCE_CHARGE_CANCEL: Final = "force_charge_cancel"
 SERVICE_FORCE_CHARGE_SET_POWER: Final = "force_charge_set_power"
@@ -280,9 +272,6 @@ SERVICE_FORCE_DISCHARGE_START: Final = "force_discharge_start"
 SERVICE_FORCE_DISCHARGE_CANCEL: Final = "force_discharge_cancel"
 SERVICE_PLANNER_RESET_PROFILE: Final = "planner_reset_profile"
 ATTR_PERCENT: Final = "percent"
-ATTR_ENABLED: Final = "enabled"
-ATTR_RATIO_PERCENT: Final = "ratio_percent"
-ATTR_ZERO_EXPORT: Final = "zero_export"
 ATTR_TARGET_SOC: Final = "target_soc"
 ATTR_POWER_KW: Final = "power_kw"
 ATTR_TIMEOUT_MINUTES: Final = "timeout_minutes"
