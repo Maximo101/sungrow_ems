@@ -1,0 +1,13 @@
+# Known limitations
+
+Hardware quirks, protocol limits and model differences observed on Sungrow hybrid inverters, iHomeManager and AC22E-01 EV chargers.
+
+- **Inverter total battery charge (13041)** returns an invalid high word on the SH10RS and is rejected (works natively on the SH20T); use *Total battery charge cumulative* (integrated from battery power) on the SH10RS.
+- **Inverter meter registers** (meter power 5601–5607, PV export 13005/13006, load and export power 13008/13010, direct consumption 13017/13018, self-consumption 13029, import 13036–13038, export 13045–13047) need a meter wired to the inverter. They read 0 when the iHM does the metering, so they're disabled by default when an iHM is configured. Use the iHM meter sensors.
+- **Settings sensors update slowly**, not every poll: inverter settings (Min/Max SoC, backup reserve, limits) every 5 minutes, iHomeManager settings (EMS mode, EV charger mode) once a minute.
+- **WiNet-S caching (suspected):** the inverter sometimes repeats identical values for about 2 minutes while polls still succeed. The poll status sensors expose `seconds_since_value_change` to help confirm this.
+- **EV charger power (iHM 8594)** isn't in the current iHM protocol document and is marked unverified. Enabling the optional direct **AC22E-01** EV charger device bypasses this with native read-only charger power and energy counters. Direct Modbus writes to the AC22E-01 are not exposed — use *EV charger mode* on the iHM (`HR 8048`) instead.
+- **iHM 8049 / 8050** (charger enable / grid draw) read "Disable" in nearly every charger mode tested (8049 read "Enable" once); their meaning on current firmware is still unclear.
+- **iHM export-limit registers (8028 / 8031)** are a separate Modbus limitation layer and don't reflect the export limit set in the iSolarCloud app. Their readback sensors are disabled by default.
+- **Grid state (13030)** is a reserved register in the current inverter protocol and reads "Not reported" on current firmware; it is disabled by default. Use *Off-grid (backup) mode* instead.
+- **Three-phase model coverage:** Three-phase telemetry and core opt-in controls (`ihm_ems_mode`, `ihm_charger_mode`, `force_charge_start`, `force_discharge_start`, `force_charge_set_power`) have been verified live on an **SH20T** + iHM (`P023`) (see [Tested hardware](TESTED_HARDWARE.md)); other three-phase models (SHxxRT, other SHxxT sizes) are not yet field-verified. The model profile skips registers they don't have (for example MPPT 4 on an SH20T) and enables the inverter phase B/C sensors once when a three-phase inverter is detected.

@@ -20,11 +20,21 @@ A **100 % local** Home Assistant integration for Sungrow hybrid inverters, the S
 
 ## What's new - Latest
 
-- **v0.2.9 — Write-safety & frontend hardening, EV-excluded per-phase house energy & blueprint polish:** removes all unverified physical device writes until confirmed on hardware — AC22E-01 direct writes (`HR 21203`/`21211`/`21212`), Export limitation writes (`iHM 8028`/`8031`, inverter `13087`/`13088`, `sungrow_ems.set_export_limit`), and the *Allow unverified writes* / legacy *AC22 unit ID* control options (all read-only sensors remain, and retired control entities are cleaned up automatically on upgrade); promotes `iHM HR 8048 = 0xA7` (*Time plan*) to verified and documents all live hardware write tests in [docs/TESTED_HARDWARE.md](docs/TESTED_HARDWARE.md); HTML-escapes user-configured donut card colours before `innerHTML` in `sungrow-ems-cards.js`; adds three EV-excluded cumulative per-phase backup house energy sensors (`backup_phase_{a,b,c}_house_energy`) for the Home Assistant Energy Dashboard; and silences idle 3-minute trace ticks in the *Peak FiT surplus export* blueprint.
-- **v0.2.8 — Clean Activity feeds, 11th card (Phase Loads), dual-stack Battery Pack devices, dynamic/negative pricing & Overnight Planner upgrades:** adds numeric duration battery time estimates (`min`), hysteresis-guarded *Battery full* / *Battery at reserve* binary sensors, *Current tariff period* enum, and `1.4 → 1.5` *Last successful poll* migration for clean Activity feeds; adds 9 three-phase per-phase backup energy & non-EV house load sensors plus the 11th built-in card **Phase Loads** and live Day-view Net cost in *Energy Breakdown*; adds live mid-session `sungrow_ems.force_charge_set_power` + Peak FiT dynamic load throttling; adds optional **Battery** & **Battery 2** stack devices (`IR 10741–10749`), V1.1.17 Channel 2 meter readback (`IR 13200–13207`), external/negative electricity pricing, remaining-today solar forecast + `planner_reset_profile` action, 5th blueprint (*Free-energy window auto-charge*), AC22 vs iHM plausibility check, and host-IP scrubbing in diagnostic error strings.
-- **v0.2.7 — Optional AC22E-01 EV charger device, LTS spike protection & diagnostics hardening:** adds opt-in direct Modbus TCP over TLS 1.2 support (port `516`, unit `248`) for Sungrow **AC22E-01** EV chargers as a dedicated device (`25` register sensors including native lifetime & session energy, `4` binary sensors including *Car connected* and *Charging*, per-device diagnostics, and automatic preference in the built-in cards); adds a monotonic drop-to-zero guard for lifetime `TOTAL_INCREASING` energy counters to prevent WiNet-S2 reconnect LTS spikes; adds SoH-adjusted battery usable energy, derived per-MPPT / per-phase AC power and inverter conversion loss sensors, passive plausibility self-checks in diagnostics, persisted 24-hour EEPROM write budgets, optional skip/auto-reset toggle on the *Peak FiT surplus export* blueprint, and Home Assistant 2026.12+ fixes.
+Since **v0.2.0**, Sungrow EMS has grown into a full local energy-management suite listed in the default Home Assistant Marketplace / HACS catalogue: eleven zero-dependency built-in Lovelace cards (including *Live Power Flow*, *Energy Distribution*, *Energy Bar Chart*, *Electricity Cost*, *Overnight Planner*, *Free Energy Window*, and *Phase Loads*), optional read-only **Electricity pricing & FiT**, **Free-energy window**, and **Battery & overnight load planner** trackers, direct **AC22E-01** EV charger (Modbus/TLS) and dual-stack **Battery** devices, three-phase per-phase house energy sensors, clean Activity feeds with numeric battery duration estimates, five ready-to-import automation blueprints, and hardened opt-in controls (guarded forced charge, forced discharge `0xBB`, live power adjustment, and hardware-verified write safety).
 
 Full release history is in the [CHANGELOG](CHANGELOG.md).
+
+## Features
+
+- **100 % local Modbus TCP / TLS.** Talks directly to your Sungrow inverter (WiNet-S / LAN), optional iHomeManager, optional **AC22E-01** EV charger (direct Modbus/TLS), and optional **Battery** / **Battery 2** stacks with fast 10 s polling, independent per-device coordinators, sentinel filtering and resilient reconnects.
+- **Ready-made energy & battery tracking (no YAML).** Spike-filtered grid meters for the Energy dashboard, daily consumption, self-sufficiency, PV split percentages, battery status, usable energy, and time-to-full / time-to-empty estimates.
+- **Built-in dashboard cards.** Eleven zero-dependency Lovelace cards (Live Power Flow, Energy Distribution, Daily Overview, Solar Distribution, Self Sufficiency, Energy Analysis, Energy Bar Chart, Electricity Cost, Overnight Planner, Free Energy Window, and Phase Loads) with visual editors and auto-detection.
+- **Optional battery & overnight load planner.** Learns hourly household consumption (excluding EV charging), optionally reads external solar forecast entities (e.g. Solcast PV Forecast today/tomorrow/remaining-today) with local self-calibration, and calculates required overnight SoC, exportable battery surplus, and estimated sunrise SoC.
+- **Optional electricity pricing & FiT.** Local time-of-use import tariffs, feed-in tariffs (including negative FiT), optional external live price/FiT sensor entities, capped free/peak windows, daily supply charge, net cost today/yesterday, and cumulative cost/credit statistics in Home Assistant's currency.
+- **Optional free-energy window tracker.** Track grid import inside a daily free-energy or capped off-peak window with *Free energy active*, *Used* and *Remaining* entities.
+- **Opt-in control (advanced).** Off by default. Guarded writes for Backup reserve, iHM energy management mode, EV charger mode, and forced charge / forced discharge to a target SoC with automatic restore.
+- **Optional PVOutput.org upload.** Off by default. Live or daily uploads to PVOutput.org, including donation-tier battery (`b1`–`b5`) and extended (`v7`–`v12`) values. See [docs/PVOUTPUT.md](docs/PVOUTPUT.md).
+- **Automation blueprints.** Ready-to-import blueprints for battery SoC alerts, grid outage/restore alerts, EV charger faults, Free-energy window auto-charge, and Peak FiT surplus export.
 
 ## Read-only by default
 
@@ -35,61 +45,9 @@ Out of the box Sungrow EMS is a **telemetry and energy-tracking** integration. I
 
 ## Control (opt-in, advanced)
 
-> [!CAUTION]
-> Writes change settings on your inverter and iHomeManager, and the iSolarCloud app shows the new values. Register behaviour differs across models and regional firmware. Turn control on only if you accept that, and keep the app at hand to put things back.
+Off by default. Turn on **Enable control (advanced)** under **Settings → Devices & services → Sungrow EMS → Configure** to expose guarded device controls (*Backup reserve*, iHM *Energy management mode*, and iHM *EV charger mode*) plus safe forced-charge and forced-discharge Home Assistant actions (`force_charge_start` / `force_charge_cancel`, `force_discharge_start` / `force_discharge_cancel`, `force_charge_set_power`, and `set_backup_reserve`) with live bounds, cooldowns, 24-hour EEPROM write budgets, double read-back verification, and crash-safe automatic restore.
 
-**Settings → Devices & services → Sungrow EMS → Configure → Enable control (advanced)**
-
-Only these settings can be written, and only within their documented ranges:
-
-| Entity / action | Register | Notes |
-|---|---|---|
-| *Backup reserve* (number), action `sungrow_ems.set_backup_reserve` | inverter HR 13100 | Min SoC … 100 %. On grid, a battery below the reserve is charged up to it |
-| *Energy management mode* (select, iHM) | iHM HR 8024 | Self-consumption (1) or Forced mode (5, *Compulsory*). The app's AI mode and Time plan have no documented code: they show as *unknown* with the raw code |
-| *EV charger mode* (select, iHM) | iHM HR 8048 | Fast charging (`0xA4`), ECO & fast charging (`0xA5`), ECO & economic charging (`0xA6`), Time plan (`0xA7`). Live-verified on iHM `P023` + AC22E-01; see [Tested hardware](docs/TESTED_HARDWARE.md) |
-| `sungrow_ems.force_charge_start` / `force_charge_cancel` | iHM 8024–8026, or inverter 13050–13052 without an iHM, or 13100 | See below |
-| `sungrow_ems.force_discharge_start` / `force_discharge_cancel` | iHM 8024–8026 (`0xBB`), or inverter 13050–13052 (`0xBB`) without an iHM | Discharges down to a target SoC (at least `max(Min SoC, Backup reserve)`) and restores afterwards |
-| `sungrow_ems.force_charge_set_power` | iHM 8026, or inverter 13052 without an iHM | Adjusts charge or discharge power mid-session without cancelling or changing what gets restored |
-| *Force charge state* (sensor) | — | `idle`, `charging`, `discharging`, `target_reached`, `aborted`, with the session (`direction`, `method`, `target_soc`, …) in the attributes |
-
-Every write goes through one guarded path: an allowlist of registers, the model's documented support, range checks against live limits (Min SoC, the iHM's charge/discharge limit), no write when the value is already set, a per-register cooldown, a daily write budget per register (EEPROM wear) and a read-back to confirm the value. Writes are refused while that device is not answering polls.
-
-**Forced charge / discharge to a target SoC.** `force_charge_start` and `force_discharge_start` read the current energy-management settings from the device, store them, switch to Forced mode at the given power (default: the iHM's charge/discharge upper limit, 8149; the iHM holds the actual power to what the battery accepts), watch the battery SoC and put the exact previous settings back when the target is reached, on the time limit (option, default 240 min), on cancel (`force_charge_cancel` / `force_discharge_cancel`), and when Home Assistant stops. The session is saved before the first write, so after a crash or power cut the settings are restored on the next start. If someone changes the mode in the app during the session, the integration stops and does not fight it. Forced discharge refuses any target below the higher of Min SoC and Backup reserve, and only one forced charge or discharge can run at a time. With `method: reserve` (forced charge only) the Backup reserve is raised to the target instead: the inverter charges and holds that level itself, and the reserve is put back afterwards.
-
-- The default method is `ihm_compulsory` with an iHomeManager and `inverter_compulsory` without one. `inverter_compulsory` is refused when an iHomeManager is configured, because the iHM runs the inverter.
-- Without an iHomeManager the default power is the inverter's battery converter rated power (register 5628). If the inverter reports 0 there (the SH10RS does), give `power_kw`.
-- A forced charge or discharge does not start while the iHM is in VPP mode, or in a mode with no documented code (the app's AI mode or Time plan). Switch to Self-consumption in the app first.
-
-### Using Controls in Developer Tools, Automations & Blueprints
-
-Device controls (*Backup reserve*, *Energy management mode*, and *EV charger mode*) appear under **Configuration** on the inverter and iHM device pages.
-
-Forced charge and forced discharge are intentionally exposed as **Home Assistant Actions** rather than raw switches so every run has a target SoC, a timeout, and automatic restore. You can run them manually under **Developer Tools → Actions** or call the exact same actions in any **Automation** or **Blueprint** (for example, calling `sungrow_ems.force_charge_start` during a cheap/free-energy window, or `sungrow_ems.force_discharge_start` during a peak feed-in window — see the [Peak FiT surplus export blueprint](#blueprints)).
-
-<p align="center">
-  <img src="https://raw.githubusercontent.com/Maximo101/sungrow_ems/main/docs/charge.png" alt="Running Sungrow EMS actions in Home Assistant Developer Tools">
-</p>
-
-**Available `sungrow_ems` actions:**
-
-| Action | Requires Control | What it does |
-|---|---|---|
-| `sungrow_ems.force_charge_start` | Yes | Starts a guarded forced charge up to `target_soc` (optional `power_kw`, `timeout_minutes`, `method`) and restores previous settings when done |
-| `sungrow_ems.force_charge_cancel` | Yes | Stops an active forced charge (or discharge) and restores previous settings |
-| `sungrow_ems.force_charge_set_power` | Yes | Adjusts the charge or discharge power setpoint (`power_kw`, iHM 8026 or inverter 13052) while a Compulsory forced session is running, without cancelling or altering what gets restored afterwards |
-| `sungrow_ems.force_discharge_start` | Yes | Starts a guarded forced discharge down to `target_soc` (at least `max(Min SoC, Backup reserve)`; optional `power_kw`, `timeout_minutes`, `method`) and restores previous settings when done |
-| `sungrow_ems.force_discharge_cancel` | Yes | Stops an active forced discharge and restores previous settings (leaves a running forced charge untouched) |
-| `sungrow_ems.set_backup_reserve` | Yes | Sets Backup reserve SoC (`percent`, from Min SoC to 100 %) |
-| `sungrow_ems.planner_reset_profile` | No (read-only) | Clears the Overnight Planner's learned hourly load profile (and optionally the solar forecast self-calibration ratio) |
-| `sungrow_ems.pvoutput_push_now` | No (read-only) | Sends one immediate PVOutput.org upload when PVOutput is enabled |
-
-**Built-in safety guardrails:**
-
-- **Read-only by default:** Control is off until enabled in options, and control entities are removed when turned off.
-- **Strict allowlist & model gate:** Only documented holding registers in `WRITE_TARGETS` can ever be written (FC06/FC16 only — no coils or mask writes), checked against the detected inverter model profile. Behind an iHomeManager, inverter EMS registers (`13050–13052`) are always refused.
-- **Live bounds & discharge floor:** Values are checked against live hardware limits (`Min SoC`, `Max SoC`, iHM power limit `8149`). Forced discharge refuses any target below `max(Min SoC, Backup reserve)` and blocks concurrent charge/discharge sessions.
-- **Wear & health protection:** Skips unchanged values, enforces per-register cooldowns and rolling 24-hour write budgets (EEPROM wear protection), refuses writes while a device is unhealthy, and verifies every write with double read-back.
-- **Crash-safe automatic restore:** Forced charge/discharge sessions are persisted to disk before the first write and restored in reverse order (`EMS mode` first) on target reached, timeout, cancel, Home Assistant stop, or restart after a power cut. Sessions refuse to start in VPP mode (`8024 = 4`) and stand down without fighting if changed externally in iSolarCloud.
+See **[docs/CONTROL.md](docs/CONTROL.md)** for full details, writable registers, Developer Tools examples, actions, and safety guardrails.
 
 ## Key metrics
 
@@ -190,22 +148,6 @@ Sungrow EMS bundles eleven self-contained Lovelace cards with no external depend
 <p align="center">
   <img src="https://raw.githubusercontent.com/Maximo101/sungrow_ems/main/docs/card4.png" alt="Sungrow EMS Electricity Cost and Overnight Planner cards">
 </p>
-
-## Features
-
-- **100 % local Modbus TCP / TLS.** Talks directly to your Sungrow inverter (WiNet-S / LAN), optional iHomeManager, and optional **AC22E-01** EV charger (direct Modbus/TLS) with fast 10 s polling, independent per-device coordinators, sentinel filtering and resilient reconnects.
-- **Ready-made energy & battery tracking (no YAML).** Spike-filtered grid meters for the Energy dashboard, daily consumption, self-sufficiency, PV split percentages, battery status, usable energy, and time-to-full / time-to-empty estimates.
-- **Built-in dashboard cards.** Eleven zero-dependency Lovelace cards (Live Power Flow, Energy Distribution, Daily Overview, Solar Distribution, Self Sufficiency, Energy Analysis, Energy Bar Chart, Electricity Cost, Overnight Planner, Free Energy Window, and Phase Loads) with visual editors and auto-detection.
-- **Optional battery & overnight load planner.** Learns hourly household consumption (excluding EV charging), optionally reads external solar forecast entities (e.g. Solcast PV Forecast today/tomorrow/remaining-today) with local self-calibration, and calculates required overnight SoC, exportable battery surplus, and estimated sunrise SoC.
-- **Optional electricity pricing & FiT.** Local time-of-use import tariffs, feed-in tariffs (including negative FiT), optional external live price/FiT sensor entities, capped free/peak windows, daily supply charge, net cost today/yesterday, and cumulative cost/credit statistics in Home Assistant's currency.
-- **Optional free-energy window tracker.** Track grid import inside a daily free-energy or capped off-peak window with *Free energy active*, *Used* and *Remaining* entities.
-- **Opt-in control (advanced).** Off by default. Guarded writes for Backup reserve, iHM energy management mode, EV charger mode, and forced charge / forced discharge to a target SoC with automatic restore.
-- **Optional PVOutput.org upload.** Off by default. Live or daily uploads to PVOutput.org, including donation-tier battery (`b1`–`b5`) and extended (`v7`–`v12`) values. See [docs/PVOUTPUT.md](docs/PVOUTPUT.md).
-- **Automation blueprints.** Ready-to-import blueprints for battery SoC alerts, grid outage/restore alerts, EV charger faults, Free-energy window auto-charge, and Peak FiT surplus export.
-
-## Tested hardware
-
-See **[docs/TESTED_HARDWARE.md](docs/TESTED_HARDWARE.md)** for tested inverters, batteries, iHomeManager firmware and community model notes.
 
 ## Requirements
 
@@ -359,15 +301,9 @@ Or go to **Settings → Automations & scenes → Blueprints → Import blueprint
 
 ## Known limitations
 
-- **Inverter total battery charge (13041)** returns an invalid high word on the SH10RS and is rejected (works natively on the SH20T); use *Total battery charge cumulative* (integrated from battery power) on the SH10RS.
-- **Inverter meter registers** (meter power 5601–5607, PV export 13005/13006, load and export power 13008/13010, direct consumption 13017/13018, self-consumption 13029, import 13036–13038, export 13045–13047) need a meter wired to the inverter. They read 0 when the iHM does the metering, so they're disabled by default when an iHM is configured. Use the iHM meter sensors.
-- **Settings sensors update slowly**, not every poll: inverter settings (Min/Max SoC, backup reserve, limits) every 5 minutes, iHomeManager settings (EMS mode, EV charger mode) once a minute.
-- **WiNet-S caching (suspected):** the inverter sometimes repeats identical values for about 2 minutes while polls still succeed. The poll status sensors expose `seconds_since_value_change` to help confirm this.
-- **EV charger power (iHM 8594)** isn't in the current iHM protocol document and is marked unverified. Enabling the optional direct **AC22E-01** EV charger device bypasses this with native read-only charger power and energy counters. Direct Modbus writes to the AC22E-01 are not exposed — use *EV charger mode* on the iHM (`HR 8048`) instead.
-- **iHM 8049 / 8050** (charger enable / grid draw) read "Disable" in nearly every charger mode tested (8049 read "Enable" once); their meaning on current firmware is still unclear.
-- The iHM export-limit registers (8028 / 8031) are a separate Modbus limitation layer and don't reflect the export limit set in the iSolarCloud app. Their readback sensors are disabled by default.
-- **Grid state (13030)** is a reserved register in the current inverter protocol and reads "Not reported" on current firmware; it is disabled by default. Use *Off-grid (backup) mode* instead.
-- Three-phase telemetry and core opt-in controls (`ihm_ems_mode`, `ihm_charger_mode`, `force_charge_start`, `force_discharge_start`) have been verified live on an **SH20T** + iHM (`P023`) (see [Tested hardware](docs/TESTED_HARDWARE.md)); other three-phase models (SHxxRT, other SHxxT sizes) are not yet field-verified. The model profile skips registers they don't have (for example MPPT 4 on an SH20T) and enables the inverter phase B/C sensors once when a three-phase inverter is detected.
+Inverter meter registers are disabled by default behind an iHomeManager, holding-register settings update slowly (1–5 min), direct Modbus writes to the AC22E-01 are not exposed (use iHM *EV charger mode* instead), and some model/firmware quirks apply (such as SH10RS register `13041` and suspected WiNet-S value caching).
+
+See **[docs/KNOWN_LIMITATIONS.md](docs/KNOWN_LIMITATIONS.md)** for full details.
 
 ## Troubleshooting
 
@@ -385,29 +321,27 @@ Or go to **Settings → Automations & scenes → Blueprints → Import blueprint
 
 When opening an issue, please attach the diagnostics download (**Settings → Devices & services → Sungrow EMS → ⋮ → Download diagnostics**) and include your inverter model, iHM firmware and Home Assistant version.
 
+## Tested hardware
+
+Verified live on SH10RS (single-phase), SH20T (three-phase), SBR battery stacks, iHomeManager (`P014` / `P023`), and AC22E-01 EV chargers.
+
+See **[docs/TESTED_HARDWARE.md](docs/TESTED_HARDWARE.md)** for tested models, firmware versions, verified control writes, and community model notes.
+
 ## Development
 
-```bash
-pip install -r requirements_test.txt
-pytest
-ruff check . && ruff format --check .
-```
+Sungrow EMS includes a `pytest` suite, `ruff` lint/format checks, a read-only register snapshot CLI (`scripts/dump_registers.py`), and a Modbus TCP mock server (`tests/mock_modbus_server.py`) for offline development.
 
-**Register snapshot and mock server.** `scripts/dump_registers.py` reads every documented register block of the inverter, iHM (and optionally the battery and AC22 units behind the WiNet-S) and writes a JSON + CSV snapshot. `tests/mock_modbus_server.py` serves such a snapshot over Modbus TCP, keeps written settings and simulates the battery (SoC, power, forced charge, emergency charge below the reserve), so the integration can be developed with the hardware disconnected:
-
-```bash
-python3 scripts/dump_registers.py --inverter <winet-ip> --ihm <ihm-ip> --redact
-python3 tests/mock_modbus_server.py snapshots/snapshot_SH10RS_<time>.json --speed 10
-```
-
-Snapshots contain the serial number and IP addresses unless `--redact` is used; don't commit them.
+See **[docs/DEVELOPMENT.md](docs/DEVELOPMENT.md)** for setup, test commands, and mock-server usage.
 
 ## Documentation
 
-- **[Tested hardware](docs/TESTED_HARDWARE.md)** — verified hardware, firmware and model notes.
+- **[Control (opt-in, advanced)](docs/CONTROL.md)** — writable settings, forced charge/discharge, Developer Tools actions and safety guardrails.
+- **[Tested hardware](docs/TESTED_HARDWARE.md)** — verified hardware, firmware, live write tests and model notes.
 - **[PVOutput.org upload](docs/PVOUTPUT.md)** — optional live and daily PVOutput.org setup, auto sources and donation mode.
 - **[Entities and register map](docs/ENTITIES_MAP.md)** — every entity, the register behind it and its formula.
+- **[Known limitations](docs/KNOWN_LIMITATIONS.md)** — hardware quirks, protocol limits and model notes.
 - **[Architecture](docs/ARCHITECTURE.md)** — how the integration works, including the write-safety design.
+- **[Development](docs/DEVELOPMENT.md)** — running tests, lint, register snapshots and the mock Modbus server.
 - **[Write candidates](docs/WRITE_CANDIDATES.md)** — audit of further write registers considered after 0.2.0.
 
 ## Credits
