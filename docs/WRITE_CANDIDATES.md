@@ -37,7 +37,7 @@ Behind an iHomeManager the iHM owns the inverter (13050 reads 3, External EMS). 
 | 13001 DO configuration | not supported | supported | Candidate #11 is SH-T only |
 | 13039 battery capacity | supported | not listed | Not published on SH-T; capacity from iHM 8147 or inverter 5639 |
 | 13021 / 13022 battery current / power | S16 (RS remark) | 13021 S16, 13022 unsigned magnitude (confirmed on `P073`) | `5214` / `5631` work natively and stay primary |
-| 13200–13207 channel 2 meter | not supported | supported | Readback candidate |
+| 13200–13207 channel 2 meter | not supported | supported | Readback implemented (v0.2.8) |
 | 13250–13294 firmware strings | "not supported" (the reference SH10RS answers anyway) | supported | Readback implemented (v0.2.1) |
 | 33208–33219 forced-charging schedule | supported | supported | Same registers on both |
 

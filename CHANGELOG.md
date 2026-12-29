@@ -5,6 +5,10 @@
 ### Fixed
 - **Peak FiT blueprint dynamic throttling house-load floor (`blueprints/automation/sungrow_ems/peak_fit_surplus_export.yaml`):** Added a house-load safety floor (rounded up to the next `0.5 kW`, capped at `max_discharge_power_kw`) to `dynamic_load_throttle` so throttling trims grid export without dropping battery discharge below current house load and causing accidental peak-tariff grid import, and clarified the blueprint input descriptions.
 
+### Documentation
+- **Marketplace / HACS default installation (`README.md`):** Updated installation instructions and HACS badge to lead with searching for **Sungrow EMS** directly in Home Assistant Marketplace / HACS (now in the default catalogue), keeping custom-repository steps as a collapsible fallback.
+- **Full v0.2.9 docs alignment (`README.md`, `docs/ENTITIES_MAP.md`, `docs/ARCHITECTURE.md`, `docs/WRITE_CANDIDATES.md`):** Updated docs to v0.2.9, added Channel 2 meter (`IR 13200–13207`) and optional **Battery** / **Battery 2** stack (`IR 10741–10749`) tables and architecture diagrams, updated config entry version (`1.5`), numeric duration battery time estimates, `Dynamic` tariff period, `inv_ch2_meter` skipped-block entries, and removed stale references to retired unverified controls.
+
 ## 0.2.9 (2026-12-29)
 
 ### Added

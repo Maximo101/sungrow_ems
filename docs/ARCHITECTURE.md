@@ -1,4 +1,4 @@
-# Sungrow EMS — architecture (v0.2.8)
+# Sungrow EMS — architecture (v0.2.9)
 
 How the integration is put together, how data moves through it, and where it can fail. Every name below is a real class, function or constant in `custom_components/sungrow_ems/`.
 
@@ -24,6 +24,7 @@ flowchart LR
         COI["SungrowEmsCoordinator<br/>Device.INVERTER"]
         COH["SungrowEmsCoordinator<br/>Device.IHM"]
         COE["SungrowEmsCoordinator<br/>Device.AC22"]
+        COB["SungrowEmsCoordinator<br/>Device.BATTERY / BATTERY_2<br/>(optional, shares inverter hub)"]
         REG["registers.py<br/>map + blocks + decoder"]
         PRO["profiles.py<br/>model profiles + WRITE_TARGETS"]
         ENG["DerivedEngine<br/>derived.py"]
@@ -40,15 +41,18 @@ flowchart LR
     IHM <-->|"FC04 / FC03 reads; FC06 / FC16 only via SafeWriter"| HUBH
     AC22 <-->|"FC04 / FC03 reads (TLS 1.2, read-only)"| HUBE
     HUBI --> COI
+    HUBI --> COB
     HUBH --> COH
     HUBE --> COE
     REG -. "blocks_for(), decode_tables()" .-> COI
     REG -. "blocks_for(), decode_tables()" .-> COH
     REG -. "blocks_for(), decode_tables()" .-> COE
+    REG -. "blocks_for(), decode_tables()" .-> COB
     PRO -. "profile (skip blocks, unsupported keys)" .-> COI
     COI -- "SungrowEmsData snapshot" --> ENT
     COH -- "SungrowEmsData snapshot" --> ENT
     COE -- "SungrowEmsData snapshot" --> ENT
+    COB -- "SungrowEmsData snapshot" --> ENT
     COI -- listener --> ENG
     COH -- listener --> ENG
     ENG -- "values dict + listeners" --> ENT
@@ -66,7 +70,7 @@ flowchart LR
     COH -. read .-> PVO
     ENG -. read .-> PVO
     PVO -- "HTTPS (aiohttp)" --> CLOUD[("pvoutput.org")]
-    COI & COH & COE & ENG & TRK & PVO & CTL -.-> DIAG
+    COI & COH & COE & COB & ENG & TRK & PVO & CTL -.-> DIAG
 ```
 
 Layers, bottom to top:
@@ -77,10 +81,10 @@ Layers, bottom to top:
 | Profiles and allowlist | `profiles.py` | none | `profile_for(device_type_code)` → `ModelProfile` (family, phases, MPPT count, `skip_blocks`, `unsupported_keys`, `write_targets`); `WRITE_TARGETS` allowlist; `validate_targets()` at import |
 | Transport | `modbus.py` | none | `SungrowModbusHub`: one persistent `AsyncModbusTcpClient` (or `AsyncModbusTlsClient` when `use_tls=True`) per host:port, lock, pacing, retries, backoff, block splitting, stats; `async_write_holding` (FC06/FC16) |
 | Write guard | `writer.py` | none | `SafeWriter`: the only caller of `async_write_holding` |
-| Polling | `coordinator.py` | yes | `SungrowEmsCoordinator` per device (inverter, iHM, optional AC22E-01): due blocks (minus the profile's `skip_blocks`), last-known-good, invalid streaks, lifetime counter drop-to-zero guard, device registry updates, `async_apply_write` |
+| Polling | `coordinator.py` | yes | `SungrowEmsCoordinator` per device (inverter, optional iHM, optional AC22E-01, optional Battery / Battery 2 stacks sharing the inverter hub): due blocks (minus the profile's `skip_blocks`), last-known-good, invalid streaks, lifetime counter drop-to-zero guard, device registry updates, `async_apply_write` |
 | Calculation | `derived.py` | yes (entities) | Pure calculators (`SpikeFilter`, `DailyMeter`, `LeftRiemann`, `PowerAverager`, `compute_derived`) + `DerivedEngine` + derived entities |
 | Optional trackers (read-only) | `free_energy.py`, `pricing.py`, `planner.py` | yes | `FreeEnergyTracker` (capped off-peak window), `PricingTracker` (ToU import/FiT tariffs & cost totals), `BatteryPlanner` (hourly EMA load learner, optional external solar forecast + self-calibration) |
-| Control (opt-in) | `controller.py`, `force_charge.py` | yes | `SungrowController` (writer wiring, bounds helpers, AC22 reads), `ForceChargeManager` (state machine, persisted session, restore) |
+| Control (opt-in) | `controller.py`, `force_charge.py` | yes | `SungrowController` (writer wiring, bounds helpers), `ForceChargeManager` (state machine, persisted session, restore) |
 | Presentation | `sensor_types.py`, `sensor.py`, `binary_sensor.py`, `number.py`, `select.py`, `entity.py`, `frontend.py`, `frontend/sungrow-ems-cards.js` | yes | Entity descriptions, naming, availability; auto-registered zero-dependency Lovelace card bundle (11 cards) with content-hashed cache busting |
 | Cloud (optional) | `pvoutput.py` | yes | Reads snapshots, builds payloads, schedules uploads |
 | Setup/UI | `__init__.py`, `config_flow.py`, `diagnostics.py` | yes | Wiring, flows, migrations, actions, entry & per-device diagnostics (with passive plausibility cross-checks) |
@@ -123,6 +127,9 @@ sequenceDiagram
     end
     opt ac22 configured
         Init->>Init: ac22.async_refresh() (offline logs warning; never blocks setup)
+    end
+    opt battery_unit / battery_2_unit > 0
+        Init->>Init: SungrowEmsCoordinator(Device.BATTERY / BATTERY_2, shared inverter hub, device_id=unit) + async_refresh()
     end
     Init->>Eng: DerivedEngine(inverter, ihm).async_start()
     opt free_energy / pricing / planner enabled
@@ -205,7 +212,7 @@ All state is in memory on the event loop, except what restore-state entities and
 | `ForceChargeManager` | `state`, `session` (method, target, power, previous settings, applied steps, schedule record), `last_reason` | session persisted in `.storage/sungrow_ems.force_charge.<entry_id>` while active |
 | Restore-state entities | `SungrowSafeTotalSensor`, `SungrowDailyMeterSensor`, `SungrowIntegralSensor`, `PVOutputLastUploadSensor`, `FreeEnergyUsedSensor`, `PricingDailyImportCostSensor` | HA restore-state storage |
 | `PVOutputUploader` | `last_success`, `last_result`, rate limit fields, `blocked_until`, donation fields, `_peak` | per load |
-| Config entry | `data` (connection, `three_phase_entities_enabled`), `options` (tuning, control, PVOutput), `unique_id` = serial, version 1.4 | persistent |
+| Config entry | `data` (connection, `three_phase_entities_enabled`), `options` (tuning, control, PVOutput), `unique_id` = serial, version 1.5 | persistent |
 
 **Readiness gate.** A stateful derived component ignores updates until its entity has restored its saved value (`DerivedEngine.mark_ready`), so a restart never feeds a reading into an empty meter.
 
@@ -213,7 +220,7 @@ All state is in memory on the event loop, except what restore-state entities and
 
 - Everything runs on the Home Assistant event loop. No threads, no executor jobs.
 - **One request in flight per socket.** `_transact` and `_transact_write` hold `self._lock` for connect, pacing, request and response. Polls, writes, read-backs and config-flow probes queue on the lock.
-- **Coordinators are independent.** The inverter, the optional iHM, and the optional AC22E-01 each have their own hub and timer.
+- **Coordinators are independent.** The inverter, the optional iHM, and the optional AC22E-01 each have their own hub and timer. Optional Battery / Battery 2 stack coordinators have their own timers but share the inverter's hub lock with per-unit `device_id` overrides (never opening a second TCP connection to WiNet-S).
 - **Pacing.** iHM: at least 1.0 s between transactions (`MIN_IHM_REQUEST_INTERVAL`), writes included. AC22E-01: 0.2 s (`AC22_REQUEST_INTERVAL`). Inverter: none.
 - **No background reconnects.** pymodbus is created with `retries=0` and `reconnect_delay=0`.
 - **AC22.** Direct AC22E-01 telemetry uses its own read-only hub (`use_tls=True`, port 516, unit 248). Direct AC22E-01 writes are not exposed; EV charging mode is controlled through the iHomeManager (`HR 8048`).
@@ -229,7 +236,7 @@ All state is in memory on the event loop, except what restore-state entities and
 | Inverter poll | `DataUpdateCoordinator` | `inverter_scan_interval` (10 s, 5–300) | Every-poll blocks each cycle; identity hourly; settings (FC03) every 300 s |
 | iHM poll | `DataUpdateCoordinator` | `ihm_scan_interval` (10 s, 5–300) | ~3 paced requests per fast poll; identity/software hourly; settings every 60 s |
 | AC22E-01 poll | `DataUpdateCoordinator` | follows `inverter_scan_interval` (default 10 s) | `ac22_realtime` every poll; `ac22_config` / `ac22_settings` every 60 s; `ac22_info` hourly |
-| AC22 charge current | `Ac22CurrentNumber.async_update` | 300 s | Only with control on and an AC22 unit set |
+| Battery / Battery 2 poll | `DataUpdateCoordinator` | follows `inverter_scan_interval` (default 10 s) | `bat_realtime` / `bat2_realtime` (`IR 10741–10749`), shares inverter hub lock |
 | Force charge timeout | `async_call_later` | session time limit (default 240 min) | Plus a check on every coordinator update |
 | Restore retry | `async_call_later` | 60 s | Only while a restore failed (device offline) |
 | Midnight roll | `async_track_time_change(hour=0, minute=0, second=0)` | daily | Daily meters, free-energy and pricing counters reset |
@@ -332,7 +339,7 @@ The Connection binary sensor goes off exactly when the coordinator raises `Updat
 ## 10. Data schemas
 
 ```text
-Register(frozen)    key, device: Device{inverter,ihm,ac22}, table: Table{input,holding}, address (1-based),
+Register(frozen)    key, device: Device{inverter,ihm,ac22,battery,battery_2}, table: Table{input,holding}, address (1-based),
                     dtype: DataType{U16,S16,U32,S32,UTF8}, scale, unit, length (UTF8 only), options,
                     valid_min, valid_max, extra_invalid, verified, note
 Block(frozen)       name, device, table, start, end, refresh_interval, registers
@@ -343,15 +350,15 @@ WriteTarget(frozen) key, device: WriteDevice{inverter,ihm,ac22}, address, dtype,
                     readback_delay, evidence: Evidence{documented,field,unverified}, read_key, note
 WriteResult         key, value, words, previous, changed, verified
 WriteRecord         at, key, value, outcome (written/unchanged/refused:<reason>/failed/mismatch), detail, priority
-Session (force)     method, target_soc, power_kw, started, deadline, start_soc, previous{key: value},
+Session (force)     method, target_soc, power_kw, started, deadline, start_soc, direction, previous{key: value},
                     applied[keys], schedule[12 words] | None, ev_charger_mode, restore_pending
 ReadResult          words{Table: {addr: word}}, blocks_ok, blocks_failed, blocks_skipped,
                     unsupported_spans, requests, duration → decode(blocks)
 DecodeResult        values, raw, invalid
 SungrowEmsData      values, raw, updated, last_success, consecutive_failures, last_error,
                     stale_blocks, last_change → get(), get_float(), age()
-SungrowEmsRuntimeData  inverter, ihm | None, ac22 | None, hubs, derived, free_energy | None, pricing | None,
-                       planner | None, pvoutput | None, controller | None
+SungrowEmsRuntimeData  inverter, ihm | None, ac22 | None, battery | None, battery_2 | None, hubs, derived,
+                       free_energy | None, pricing | None, planner | None, pvoutput | None, controller | None
 ```
 
 Unique ID: `{entry_id}_{key}_ems`. Device identifier: `(sungrow_ems, f"{entry.unique_id}_{device}")`.
@@ -366,9 +373,9 @@ Ordered by impact. Items resolved in the final 0.2.0 are kept struck through for
 4. ~~`discharge_efficiency` option obsolete~~ — **resolved in 0.2.0**: removed by the 1.3 → 1.4 migration.
 5. ~~`daily_battery_charge_from_grid` flickers by 0.1 kWh~~ — **resolved in 0.2.0**: never decreases within a day (`DerivedEngine._grid_charge_max`).
 6. **Inverter replacement**: on the same host and port no action is needed: after a restart the device registry shows the new model and serial, entity unique IDs are unchanged, and the lifetime counters (`total_increasing`) drop to the new inverter's values, which Home Assistant's statistics treat as a meter reset (`tests/test_inverter_swap.py`). On a new address, **Reconfigure** asks for an explicit "inverter replaced" confirmation (`reconfigure_replaced` step) and keeps the entry unique ID (the first inverter's serial). A swap *without* a restart is handled too: when the profile changes, `SungrowEmsCoordinator._apply_profile` clears the fail streak of blocks the new profile skips and drops the last values of `ModelProfile.excluded_keys` (skipped blocks plus unsupported keys). Only the first poll after the change reads MPPT 4 with the old profile (one transient rejection).
-7. ~~Write budgets are in memory~~ — **resolved (Unreleased)**: 24 h write budgets persist across restarts in `.storage/sungrow_ems.write_budget.<entry_id>`, and priority restores count towards the 24 h budget without triggering a cooldown block.
+7. ~~Write budgets are in memory~~ — **resolved in 0.2.7**: 24 h write budgets persist across restarts in `.storage/sungrow_ems.write_budget.<entry_id>`, and priority restores count towards the 24 h budget without triggering a cooldown block.
 8. ~~`PowerAverager` is sample-weighted, not time-weighted~~ — **resolved in 0.2.1**: now time-weighted by elapsed seconds.
-9. ~~Single-phase assumptions left~~ — **resolved in 0.2.6 / Unreleased**: PVOutput `v6` falls back to inverter phase A voltage on three-phase iHM installs, and iHM meter phase B/C sensors (`ihm_meter_voltage_b/c`, `ihm_meter_phase_a/b/c_power`) are now in `THREE_PHASE_KEYS`.
+9. ~~Single-phase assumptions left~~ — **resolved in 0.2.6 / 0.2.7**: PVOutput `v6` falls back to inverter phase A voltage on three-phase iHM installs, and iHM meter phase B/C sensors (`ihm_meter_voltage_b/c`, `ihm_meter_phase_a/b/c_power`) are now in `THREE_PHASE_KEYS`.
 10. **`mb_battery_power` sign** still carries a "confirm against 13001 bits" note in `registers.py`.
 11. ~~iHM 8052 validation noise while 8051 is off~~ — **resolved in 0.2.1 / 0.2.2**: `coordinator.py` ignores `8052` invalid readings whenever `8051 != 0xAA`.
 12. ~~Deprecated device registry lookup~~ — **resolved in 0.2.1**: `coordinator.py` uses `device_registry.async_get_device_by_identifier` when available (HA 2026.10+), falling back to `async_get_device` on older test HA.

@@ -1,13 +1,13 @@
-# Sungrow EMS — entity and register map (v0.2.8)
+# Sungrow EMS — entity and register map (v0.2.9)
 
-Every entity the integration creates, with the register (or formula) behind it. Updated for **v0.2.8** (added optional **Battery** / **Battery 2** stack devices sharing the inverter WiNet-S socket on `IR 10741–10749`, V1.1.17 Channel 2 meter `IR 13200–13207`, per-phase backup energy & non-EV house load sensors, hysteresis-guarded *Battery full* / *Battery at reserve* binary sensors, *Current tariff period* enum, numeric duration battery time estimates, dynamic/negative electricity pricing, Planner Phase 2 remaining-today solar & reset action, opt-in Export limitation / zero export and direct AC22E-01 TLS controls, and 11 built-in Lovelace cards).
+Every entity the integration creates, with the register (or formula) behind it. Updated for **v0.2.9** (EV-excluded per-phase backup house energy sensors `backup_phase_{a,b,c}_house_energy`, optional **Battery** / **Battery 2** stack devices sharing the inverter WiNet-S socket on `IR 10741–10749`, V1.1.17 Channel 2 meter `IR 13200–13207`, per-phase backup energy & non-EV house load sensors, hysteresis-guarded *Battery full* / *Battery at reserve* binary sensors, *Current tariff period* enum, numeric duration battery time estimates, dynamic/negative electricity pricing, Planner Phase 2 remaining-today solar & reset action, 11 built-in Lovelace cards, and write-safety hardening removing unverified AC22 / export-limitation writes).
 
 Supersedes the v0.1.10 map. What changed in 0.2.0:
 - **Daily consumption** is now the AC energy balance `PV + import − export − 13040 + 13026` (no efficiency factor). The v0.1.10 formula subtracted only PV charging (13012) and multiplied discharge by 0.85.
 - **Self sufficient** = PV to home + battery discharge to home (no efficiency factor); battery energy counts as self-supplied whatever charged it.
 - **Daily battery charge from grid** never decreases within a local day (no 0.1 kWh flicker).
 - Option `discharge_efficiency` removed (config entry migration 1.3 → 1.4).
-- **Control entities** (opt-in, off by default): Backup reserve, Energy management mode, EV charger mode, EV charge current, Force charge state. See *Control entities* below.
+- **Control entities** (opt-in, off by default): Backup reserve, Energy management mode, EV charger mode, Force charge state. See *Control entities* below.
 - **Model profiles** (`profiles.py`): on a three-phase model (for example the SH20T) the phase B/C sensors are enabled once, the MPPT 4 block is skipped on every model with fewer than 4 MPPTs, and 13039 is not published on the families that don't have it. See *Model profiles* below.
 - No register sensors were added, removed or renamed: all register keys, entity IDs and defaults are the same as in v0.1.10.
 
@@ -31,12 +31,12 @@ With **Enable electricity pricing & cost tracker** on, add 9 read-only sensors o
 
 With **Enable battery & overnight load planner** on, add 5 read-only sensors on the iHM device (inverter device without an iHM): *Predicted overnight load*, *Required overnight SoC*, *Exportable battery surplus*, *Exportable surplus SoC* and *Estimated sunrise SoC*. Turning it off removes them from the registry again.
 
-With **Enable control** on, add: *Backup reserve* (number) and *Force charge state* (sensor); with an iHM also *Energy management mode* and *EV charger mode* (selects); with an AC22 unit set also *EV charge current* (number). That is +4 on the reference site (+5 with an AC22 unit). Turning control off removes them from the registry again.
+With **Enable control** on, add: *Backup reserve* (number) and *Force charge state* (sensor); with an iHM also *Energy management mode* and *EV charger mode* (selects). That is +2 without an iHM, or +4 with an iHM. Turning control off removes them from the registry again.
 
 ## Conventions
 
 - **Unique ID**: `{config_entry.entry_id}_{key}_ems` (`entity.make_unique_id`). Never change a key: history is keyed on it.
-- **Entity ID** (new installs): `{platform}.sungrow_ems_inverter_{slug(name)}`, `{platform}.sungrow_ems_ihomemanager_{slug(name)}`, or `{platform}.sungrow_ems_ev_charger_{slug(name)}` (`entity.default_entity_id`, platforms sensor / binary_sensor / number / select). Existing installs keep whatever is in the entity registry.
+- **Entity ID** (new installs): `{platform}.sungrow_ems_inverter_{slug(name)}`, `{platform}.sungrow_ems_ihomemanager_{slug(name)}`, `{platform}.sungrow_ems_ev_charger_{slug(name)}`, `{platform}.sungrow_ems_battery_{slug(name)}`, or `{platform}.sungrow_ems_battery_2_{slug(name)}` (`entity.default_entity_id`, platforms sensor / binary_sensor / number / select). Existing installs keep whatever is in the entity registry.
 - **Name**: the tables give the entity name. Home Assistant shows `<device name> <entity name>`, e.g. *SH10RS Daily PV generation*, *iHM Battery SoC*, *AC22E-01 Charging power* (`_attr_has_entity_name = True`). The inverter device is named after its model (IR 5000), falling back to "Inverter" until the model is read or if the code is unknown. On an SH20T the inverter's names start with "SH20T".
 - **Register**: `IR` = input register (FC04), `HR` = holding register (FC03). Holding registers in these tables are **read only**; the few that can be written with control on are listed under *Control entities*. The address is the **documented 1-based** address from the PDF; `registers.to_wire()` subtracts 1 on the wire. 32-bit values are **low word first**. `×n` is the scale factor applied to the raw value.
 - **Unit**: the unit Home Assistant shows. iHM power registers are sent in kW and published in **W** (value × 1000, `Kind.IHM_POWER`). Rated/limit values on the iHM (`Kind.IHM_POWER_RATING`) are native W with a suggested display unit of kW, so they show as kW.
@@ -86,7 +86,7 @@ Generated from `registers.BLOCKS`. Every register belongs to exactly one block (
 
 ## Register sensors
 
-### Inverter — input registers, FC04 (103)
+### Inverter — input registers, FC04 (107)
 
 | Key | Entity ID | Name | Unit | Default | Register | Block (refresh) | Source |
 |---|---|---|---|---|---|---|---|
@@ -188,6 +188,10 @@ Generated from `registers.BLOCKS`. Every register belongs to exactly one block (
 | `mb_bms_fault_1` | `sensor.sungrow_ems_inverter_bms_fault_1_code` | BMS fault 1 code | — | off ·diag | IR 13074–13075 U32 | `inv_faults` (every poll) | INV V1.1.17 |
 | `mb_bms_fault_2` | `sensor.sungrow_ems_inverter_bms_fault_2_code` | BMS fault 2 code | — | off ·diag | IR 13076–13077 U32 | `inv_faults` (every poll) | INV V1.1.17 |
 | `mb_bms_alarm_2` | `sensor.sungrow_ems_inverter_bms_alarm_2_code` | BMS alarm 2 code | — | off ·diag | IR 13078–13079 U32 | `inv_faults` (every poll) | INV V1.1.17 |
+| `mb_ch2_total_active_power` | `sensor.sungrow_ems_inverter_channel_2_meter_active_power` | Channel 2 meter active power | W | off | IR 13200–13201 S32 | `inv_ch2_meter` (every poll) | INV V1.1.17 (SH-T / SH-RT / SH-CX) |
+| `mb_ch2_phase_a_power` | `sensor.sungrow_ems_inverter_channel_2_meter_phase_a_power` | Channel 2 meter phase A power | W | off | IR 13202–13203 S32 | `inv_ch2_meter` (every poll) | INV V1.1.17 (SH-T / SH-RT / SH-CX) |
+| `mb_ch2_phase_b_power` | `sensor.sungrow_ems_inverter_channel_2_meter_phase_b_power` | Channel 2 meter phase B power | W | off | IR 13204–13205 S32 | `inv_ch2_meter` (every poll) | INV V1.1.17 (SH-T / SH-RT / SH-CX) |
+| `mb_ch2_phase_c_power` | `sensor.sungrow_ems_inverter_channel_2_meter_phase_c_power` | Channel 2 meter phase C power | W | off | IR 13206–13207 S32 | `inv_ch2_meter` (every poll) | INV V1.1.17 (SH-T / SH-RT / SH-CX) |
 | `mb_inverter_firmware` | `sensor.sungrow_ems_inverter_inverter_firmware` | Inverter firmware | — | off ·diag | IR 13250–13264 UTF8 | `inv_fw_inverter` (3600 s) | INV V1.1.17 |
 | `mb_comm_module_firmware` | `sensor.sungrow_ems_inverter_communication_module_firmware` | Communication module firmware | — | off ·diag | IR 13265–13279 UTF8 | `inv_fw_comm` (3600 s) | INV V1.1.17 |
 | `mb_battery_firmware` | `sensor.sungrow_ems_inverter_battery_firmware` | Battery firmware | — | off ·diag | IR 13280–13294 UTF8 | `inv_fw_battery` (3600 s) | INV V1.1.17 |
@@ -287,7 +291,7 @@ Generated from `registers.BLOCKS`. Every register belongs to exactly one block (
 | `ihm_active_power_limitation` | `sensor.sungrow_ems_ihomemanager_active_power_limitation` | Active power limitation | — | off ·diag | HR 8051 U16 | `ihm_settings` (60 s) | iHM V1.0.2 |
 | `ihm_active_power_limit_ratio` | `sensor.sungrow_ems_ihomemanager_active_power_limit_ratio` | Active power limit ratio | % | off ·diag | HR 8052 U16 ×0.1 | `ihm_settings` (60 s) | iHM V1.0.2 |
 
-## Derived sensors (44, `derived.py`)
+## Derived sensors (47, `derived.py`)
 
 Computed by `DerivedEngine` on every update of either coordinator and at local midnight. The 11 marked **iHM only** (`requires_ihm=True`) are not created without an iHM. A derived sensor is unavailable when any input is missing; inputs are never treated as 0. All are enabled by default. Option names refer to `const.py` (`CONF_*`).
 
@@ -315,8 +319,8 @@ Computed by `DerivedEngine` on every update of either coordinator and at local m
 | `daily_consumption_from_pv_pct` | `sensor.sungrow_ems_inverter_daily_consumption_from_pv_percentage` | % | measurement | as above | PV split: share of PV to home. The three PV split percentages always add up to 100 |
 | `battery_usable_energy` | `sensor.sungrow_ems_inverter_battery_usable_energy` | kWh | measurement (energy_storage) | SoC 13023 (fallback iHM 8163); SoH 13024; 13058, 13059, 13100; 13000; capacity | usable capacity = capacity × (13058 − 13059)/100 × (SoH/100 when 0 < SoH ≤ 100); usable = usable capacity × max(SoC − reserve, 0)/100, reserve = 13100 on grid, 0 (Min SoC) when 13000 = 0x1000 (off grid). Capacity = `battery_capacity` option if > 0, else 8147, 13039, 5639 (first in 0 < x ≤ 200 kWh); no fixed fallback. On an SH20T 13039 is not published, so capacity comes from 8147. Attributes: `usable_capacity_kwh`, `stored_energy_kwh`, `reserved_energy_kwh`, `energy_to_full_kwh`, `discharge_floor`, `min_soc`, `max_soc`, `backup_reserve_soc`, `soc_limits_known`, `battery_soh`, `soh_applied` |
 | `battery_status` | `sensor.sungrow_ems_inverter_battery_status` | — | enum: Charging / Discharging / Idle | 13001 bits 1/2 (fallback sign of 5214, ±50 W idle band) | Power-flow bits decide; icon follows the state |
-| `battery_time_to_full` | `sensor.sungrow_ems_inverter_time_until_fully_charged` | — (text "7h 27m") | — | `battery_usable_energy` inputs, 5214 averaged over 120 s | energy to Max SoC ÷ average charge power, in minutes; unknown below 50 W or when not charging. Average is time-weighted (`PowerAverager`). Attributes: `minutes`, `finishes_at`, `energy_to_full_kwh`, `average_power_w` (volatile attrs excluded from recorder) |
-| `battery_time_to_empty` | `sensor.sungrow_ems_inverter_time_until_fully_discharged` | — (text) | — | as above | usable energy ÷ average discharge power. Attributes: `minutes`, `finishes_at`, `usable_energy_kwh`, `average_power_w`, `discharge_floor` (volatile attrs excluded from recorder) |
+| `battery_time_to_full` | `sensor.sungrow_ems_inverter_time_until_fully_charged` | min (duration) | measurement | `battery_usable_energy` inputs, 5214 averaged over 120 s | energy to Max SoC ÷ average charge power, in minutes (Home Assistant formats as hours/minutes); unknown below 50 W or when not charging. Average is time-weighted (`PowerAverager`). Attributes: `formatted` ("Xh Ym"), `minutes`, `finishes_at`, `energy_to_full_kwh`, `average_power_w` (volatile attrs excluded from recorder) |
+| `battery_time_to_empty` | `sensor.sungrow_ems_inverter_time_until_fully_discharged` | min (duration) | measurement | as above | usable energy ÷ average discharge power, in minutes. Attributes: `formatted`, `minutes`, `finishes_at`, `usable_energy_kwh`, `average_power_w`, `discharge_floor` (volatile attrs excluded from recorder) |
 | `system_status` | `sensor.sungrow_ems_inverter_system_status` | — | — | 13001 | Bits 0–3 mapped to the YAML labels (`SYSTEM_STATUS_LABELS`), other combinations composed ("PV Generating / Load Active"); "Offline / Unavailable" when 13001 is missing (always available). Attributes: `code`, `core_code` and one flag per power-flow bit |
 | `forced_charge_window_1` | `sensor.sungrow_ems_inverter_forced_charge_window_1` | — (diagnostic) | — | HR 33210–33214 | Formatted forced-charge slot 1 (`HH:MM–HH:MM → NN %`, or `Not set` when all zero) |
 | `forced_charge_window_2` | `sensor.sungrow_ems_inverter_forced_charge_window_2` | — (diagnostic) | — | HR 33215–33219 | Formatted forced-charge slot 2 (`HH:MM–HH:MM → NN %`, or `Not set` when all zero) |
@@ -386,6 +390,24 @@ Opt-in direct Modbus TCP over TLS 1.2 connection to a Sungrow AC22E-01 EV charge
 | `ac22_connection` | `binary_sensor.sungrow_ems_ev_charger_connection` | binary_sensor (`connectivity`, diag) | on | Poll connectivity |
 | `ac22_last_poll` | `sensor.sungrow_ems_ev_charger_last_successful_poll` | sensor (diag) | off | Timestamp of last good AC22 poll |
 
+## Battery / Battery 2 stacks (optional devices, +9 entities per stack when enabled)
+
+Opt-in per-stack telemetry for Sungrow SBR battery stacks behind the inverter's WiNet-S socket (`battery_unit` / `battery_2_unit`, typically unit IDs `2` and `3`; `0` = disabled). Both share the existing inverter Modbus hub and never open a second TCP connection.
+
+### Register sensors (7 per stack, `registers.py` / `sensor_types.py`)
+
+| Key (Stack 1 / Stack 2) | Entity ID (Stack 1; Stack 2 uses `sungrow_ems_battery_2_*`) | Table / Addr (1-based) | Type / Scale | Unit | Default | Notes |
+|---|---|---|---|---|---|---|
+| `bat_voltage` / `bat2_voltage` | `sensor.sungrow_ems_battery_voltage` | IR 10741 | U16 ×0.1 | V | on | Stack voltage |
+| `bat_current` / `bat2_current` | `sensor.sungrow_ems_battery_current` | IR 10742 | S16 ×0.1 | A | on | Stack current |
+| `bat_temperature` / `bat2_temperature` | `sensor.sungrow_ems_battery_temperature` | IR 10743 | S16 ×0.1 | °C | on | Stack temperature |
+| `bat_soc` / `bat2_soc` | `sensor.sungrow_ems_battery_soc` | IR 10744 | U16 ×0.1 | % | on | Stack state of charge |
+| `bat_soh` / `bat2_soh` | `sensor.sungrow_ems_battery_health` | IR 10745 | U16 ×1 | % | on | Stack state of health |
+| `bat_total_charge` / `bat2_total_charge` | `sensor.sungrow_ems_battery_total_charge` | IR 10746–10747 | U32 ×0.1 | kWh (`total_increasing`) | on | Stack lifetime charge (drop-to-zero guarded) |
+| `bat_total_discharge` / `bat2_total_discharge` | `sensor.sungrow_ems_battery_total_discharge` | IR 10748–10749 | U32 ×0.1 | kWh (`total_increasing`) | on | Stack lifetime discharge (drop-to-zero guarded) |
+
+Each enabled stack also creates `binary_sensor.sungrow_ems_battery_connection` (`…_battery_2_connection`, on, diagnostic) and `sensor.sungrow_ems_battery_last_successful_poll` (`…_battery_2_last_successful_poll`, off, diagnostic).
+
 ## Binary sensors (7, +5 with AC22E-01, `binary_sensor.py`)
 
 (See *AC22E-01 binary sensors & diagnostics* above for the 4 AC22 status binary sensors plus `ac22_connection`.)
@@ -394,8 +416,8 @@ Opt-in direct Modbus TCP over TLS 1.2 connection to a Sungrow AC22E-01 EV charge
 |---|---|---|---|---|---|
 | `off_grid` | `binary_sensor.sungrow_ems_inverter_off_grid_backup_mode` | — | on | 13000 | Running state is exactly 0x1000 (never a bitmask: `& 0x1000` also matches standby/fault states). Attributes: `running_state`, `running_state_code`, `backup_power` |
 | `inverter_fault` | `binary_sensor.sungrow_ems_inverter_inverter_fault` | problem | on | IR 13052, 13054, 13056, 13058, 13060, 13062, 13064, 13066, 13072, 13074, 13076 | Any fault word ≠ 0. Attributes `faults` and `alarms` (13050, 13068, 13070, 13078) list the set bits by name (`FAULT_BITS`) |
-| `battery_full` | `binary_sensor.sungrow_ems_inverter_battery_full` | — | on | 13022 (`mb_battery_soc`) | Reported SoC ≥ 99.5 % (clears ≤ 98.0 %, hysteresis prevents chatter) |
-| `battery_at_reserve` | `binary_sensor.sungrow_ems_inverter_battery_at_reserve` | — | on | 13022, 13100, 13000 | Reported SoC ≤ active discharge floor + 0.5 % (clears ≥ floor + 2.5 %; floor is backup reserve on-grid or 0 % off-grid) |
+| `battery_full` | `binary_sensor.sungrow_ems_inverter_battery_full` | — | on | 13023 (`mb_battery_soc`) | Reported SoC ≥ 99.5 % (clears ≤ 98.0 %, hysteresis prevents chatter) |
+| `battery_at_reserve` | `binary_sensor.sungrow_ems_inverter_battery_at_reserve` | — | on | 13023, 13100, 13000 | Reported SoC ≤ active discharge floor + 0.5 % (clears ≥ floor + 2.5 %; floor is backup reserve on-grid or 0 % off-grid) |
 | `ev_charger_fault` (iHM only) | `binary_sensor.sungrow_ems_ihomemanager_ev_charger_fault` | problem | on | 8552 | Charger status is not one of 1 Idle, 2 Standby, 3 Charging, 4 Paused by charger, 5 Paused by vehicle, 6 Charging completed (8, 9, 10 seen in the field) |
 | `inverter_connection` | `binary_sensor.sungrow_ems_inverter_connection` | connectivity (diagnostic) | on | poll health | Off once the coordinator has failed `failure_threshold` polls in a row; attribute `last_error` only while off |
 | `ihm_connection` (iHM only) | `binary_sensor.sungrow_ems_ihomemanager_connection` | connectivity (diagnostic) | on | poll health | As above |
@@ -430,7 +452,7 @@ Uses Home Assistant's configured currency (`hass.config.currency`).
 |---|---|---|---|---|
 | `current_electricity_price` | `sensor.sungrow_ems_ihomemanager_current_electricity_price` | `<currency>/kWh` | measurement | Live import price (Special/Free → Peak → Off-peak → Default/Shoulder); ready for HA Energy dashboard |
 | `current_feed_in_tariff` | `sensor.sungrow_ems_ihomemanager_current_feed_in_tariff` | `<currency>/kWh` | measurement | Live export rate (Peak FiT → Default FiT); ready for HA Energy dashboard |
-| `current_tariff_period` | `sensor.sungrow_ems_ihomemanager_current_tariff_period` | enum | — | Active import tariff period (`Special`, `Peak`, `Off-peak`, `Shoulder`); logs tariff transitions cleanly in the Activity panel |
+| `current_tariff_period` | `sensor.sungrow_ems_ihomemanager_current_tariff_period` | enum | — | Active import tariff period (`Dynamic`, `Special`, `Peak`, `Off-peak`, `Shoulder`); logs tariff transitions cleanly in the Activity panel |
 | `daily_import_cost` | `sensor.sungrow_ems_ihomemanager_daily_import_cost` | `<currency>` | total (`monetary`, midnight reset) | Today's grid import cost; anchors `RestoreSensor` persistence for the tracker |
 | `daily_export_credit` | `sensor.sungrow_ems_ihomemanager_daily_export_credit` | `<currency>` | total (`monetary`, midnight reset) | Today's grid export credit |
 | `daily_net_cost` | `sensor.sungrow_ems_ihomemanager_daily_net_cost` | `<currency>` | measurement | `daily_supply_charge + daily_import_cost − daily_export_credit` (negative on credit days) |
@@ -469,7 +491,9 @@ Forced charge / discharge (actions `force_charge_start` / `force_charge_cancel`,
 | `inverter_compulsory` | inverter 13052 power (W) → 13051 = 0xAA (charge) or 0xBB (discharge) → 13050 = 2 | previous 13050, 13051, 13052 | **no iHM only** (behind an iHM the iHM owns the inverter, 13050 reads 3) |
 | `reserve` | inverter 13100 = target | previous 13100 | forced charge only; the inverter itself charges up to the reserve on grid |
 
-## Registers marked unverified (3)
+## Registers marked unverified (3 inverter/iHM; plus AC22E-01 & Battery community maps)
+
+All 25 AC22E-01 registers (`IR 21224–21322`, `HR 21203–21212`) and 14 Battery stack registers (`IR 10741–10749`, units 2 & 3) are also marked `verified=False` in `registers.py` because they come from community register maps rather than the official inverter/iHM PDFs (all are read-only and verified live on hardware). Inverter and iHM registers marked unverified:
 
 | Key | Register | Note |
 |---|---|---|
@@ -492,14 +516,14 @@ All families from protocol Table 10, as `profile_for()` builds them:
 
 | Family | Phases | MPPTs | Skipped blocks | Unsupported keys |
 |---|---|---|---|---|
-| SH3.0-6.0RS | 1 | 2 | `inv_mppt4`, `inv_hold_pv_limit` | — |
-| SH8.0-10RS | 1 | 4 | `inv_hold_pv_limit` | `mb_charge_cutoff_voltage` |
-| SH5.0-10RT | 3 | 2 | `inv_mppt4`, `inv_hold_pv_limit` | — |
+| SH3.0-6.0RS | 1 | 2 | `inv_ch2_meter`, `inv_hold_pv_limit`, `inv_mppt4` | — |
+| SH8.0-10RS | 1 | 4 | `inv_ch2_meter`, `inv_hold_pv_limit` | `mb_charge_cutoff_voltage` |
+| SH5.0-10RT | 3 | 2 | `inv_hold_pv_limit`, `inv_mppt4` | — |
 | SH5-25T | 3 | 2 (SH5T–SH12T), 3 (SH15T–SH25T) | `inv_mppt4` | `mb_battery_capacity_13039`, `mb_charge_cutoff_voltage` |
-| MG5-12RL | 1 | 2 or 3 | `inv_mppt4`, `inv_hold_pv_limit` | 13039, `mb_drm_state`, 13088–13090 |
-| SH3-10RL | 1 | 2 or 3 | `inv_mppt4`, `inv_hold_pv_limit` | 13039, `mb_drm_state`, 13088–13090 |
+| MG5-12RL | 1 | 2 or 3 | `inv_ch2_meter`, `inv_hold_pv_limit`, `inv_mppt4` | 13039, `mb_drm_state`, 13088–13090 |
+| SH3-10RL | 1 | 2 or 3 | `inv_ch2_meter`, `inv_hold_pv_limit`, `inv_mppt4` | 13039, `mb_drm_state`, 13088–13090 |
 | SH50-125CX | 3 | 10 | `inv_hold_pv_limit` | — |
-| MG10-25TL | 3 | 3 | `inv_mppt4`, `inv_hold_pv_limit` | 13039 |
+| MG10-25TL | 3 | 3 | `inv_ch2_meter`, `inv_hold_pv_limit`, `inv_mppt4` | 13039 |
 
 Phases come from the family (IR 5002 is not used). Every known family gets the same inverter write targets (13100, 13050–13052); 13050–13052 are only used by the `inverter_compulsory` forced charge, which is refused when an iHM is configured.
 
@@ -529,8 +553,6 @@ The profile follows IR 5000 while Home Assistant runs. When the model changes (i
 |---|---|
 | IR 4950–4951 | Protocol No.: *Reserved* since V1.1.7. Entity `mb_protocol_number` removed in 0.1.9 (`derived.REMOVED_KEYS` deletes it from the registry) |
 | IR 5117–5133 | MPPT 5–10: SH50~125CX only |
-| IR 13200–13207 | Channel 2 meter: not supported on SH3.0-10RS; supported on SH-T (readback candidate) |
-| IR 10741–10749 (unit 2 / 3) | Battery stack telemetry via WiNet-S (optional future candidate) |
 | HR 13001 | DO configuration: not supported on SH3.0-10RS; supported on SH-T |
 | HR 13017 | Forced startup under low SoC: a one-shot command; nothing useful to read |
 | HR 13002–13016, 33274 | Load control: needs the DO port |

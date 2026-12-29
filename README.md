@@ -5,7 +5,7 @@
 </p>
 
 [![GitHub release](https://img.shields.io/github/v/release/Maximo101/sungrow_ems)](https://github.com/Maximo101/sungrow_ems/releases)
-[![HACS Custom](https://img.shields.io/badge/HACS-Custom-orange.svg)](https://hacs.xyz/docs/faq/custom_repositories)
+[![HACS Default](https://img.shields.io/badge/HACS-Default-41BDF5.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=Maximo101&repository=sungrow_ems&category=integration)
 [![Validate](https://github.com/Maximo101/sungrow_ems/actions/workflows/validate.yml/badge.svg)](https://github.com/Maximo101/sungrow_ems/actions/workflows/validate.yml)
 ![Read-only by default](https://img.shields.io/badge/Modbus-read--only%20by%20default-blue)
 
@@ -49,6 +49,7 @@ Only these settings can be written, and only within their documented ranges:
 | *EV charger mode* (select, iHM) | iHM HR 8048 | Fast charging (`0xA4`), ECO & fast charging (`0xA5`), ECO & economic charging (`0xA6`), Time plan (`0xA7`). Live-verified on iHM `P023` + AC22E-01; see [Tested hardware](docs/TESTED_HARDWARE.md) |
 | `sungrow_ems.force_charge_start` / `force_charge_cancel` | iHM 8024–8026, or inverter 13050–13052 without an iHM, or 13100 | See below |
 | `sungrow_ems.force_discharge_start` / `force_discharge_cancel` | iHM 8024–8026 (`0xBB`), or inverter 13050–13052 (`0xBB`) without an iHM | Discharges down to a target SoC (at least `max(Min SoC, Backup reserve)`) and restores afterwards |
+| `sungrow_ems.force_charge_set_power` | iHM 8026, or inverter 13052 without an iHM | Adjusts charge or discharge power mid-session without cancelling or changing what gets restored |
 | *Force charge state* (sensor) | — | `idle`, `charging`, `discharging`, `target_reached`, `aborted`, with the session (`direction`, `method`, `target_soc`, …) in the attributes |
 
 Every write goes through one guarded path: an allowlist of registers, the model's documented support, range checks against live limits (Min SoC, the iHM's charge/discharge limit), no write when the value is already set, a per-register cooldown, a daily write budget per register (EEPROM wear) and a read-back to confirm the value. Writes are refused while that device is not answering polls.
@@ -92,7 +93,7 @@ Forced charge and forced discharge are intentionally exposed as **Home Assistant
 
 ## Key metrics
 
-A selection of the entities (some are disabled by default). With an iHomeManager there are 241 (181 without one), plus 31 with the optional **AC22E-01** EV charger device, 9 with the optional **Battery** stack device (`battery_unit`), 2 with PVOutput, 3 with Free-energy window, 9 with Electricity pricing, 5 with Overnight load planner, and 2 to 4 with control on. The full list is in [docs/ENTITIES_MAP.md](docs/ENTITIES_MAP.md). Home Assistant shows each entity with its device name in front, e.g. *SH10RS Daily PV generation*, *iHM Battery SoC*, or *AC22E-01 Charging power*. Entity IDs keep the `sungrow_ems_inverter_` / `sungrow_ems_ihomemanager_` / `sungrow_ems_ev_charger_` / `sungrow_ems_battery_` prefixes whatever the devices are called.
+A selection of the entities (some are disabled by default). With an iHomeManager there are 241 (181 without one), plus 31 with the optional **AC22E-01** EV charger device, 9 per optional **Battery** / **Battery 2** stack device (`battery_unit` / `battery_2_unit`, up to +18), 2 with PVOutput, 3 with Free-energy window, 9 with Electricity pricing, 5 with Overnight load planner, and 2 to 4 with control on. The full list is in [docs/ENTITIES_MAP.md](docs/ENTITIES_MAP.md). Home Assistant shows each entity with its device name in front, e.g. *SH10RS Daily PV generation*, *iHM Battery SoC*, or *AC22E-01 Charging power*. Entity IDs keep the `sungrow_ems_inverter_` / `sungrow_ems_ihomemanager_` / `sungrow_ems_ev_charger_` / `sungrow_ems_battery_` / `sungrow_ems_battery_2_` prefixes whatever the devices are called.
 
 | Metric | Entity | Unit | Source |
 |---|---|---|---|
@@ -222,25 +223,36 @@ See **[docs/TESTED_HARDWARE.md](docs/TESTED_HARDWARE.md)** for tested inverters,
 
 ## Installation
 
-### Marketplace or HACS (custom repository)
+### Marketplace or HACS (recommended)
 
-Sungrow EMS is added as a custom repository.
+Sungrow EMS is listed in the default Home Assistant Marketplace / HACS catalogue.
+
+[![Open your Home Assistant instance and open a repository inside the Home Assistant Community Store.](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=Maximo101&repository=sungrow_ems&category=integration)
 
 **Home Assistant 2026.11 or newer (Marketplace, built in):**
-1. Go to **Settings → Marketplace**, open the menu (⋮) and choose **Add from link** / **Custom repositories**.
-2. Add `https://github.com/Maximo101/sungrow_ems` with category **Integration**.
-3. Find **Sungrow EMS** in the Marketplace and download it.
-4. Restart Home Assistant.
+1. Go to **Settings → Marketplace**.
+2. Search for **Sungrow EMS** and download it.
+3. Restart Home Assistant.
 
 **Home Assistant 2026.10 (HACS):**
-1. Open **HACS**, open the menu (⋮) and choose **Custom repositories**.
-2. Add `https://github.com/Maximo101/sungrow_ems` with category **Integration**.
-3. Find **Sungrow EMS** in HACS and download it.
-4. Restart Home Assistant.
+1. Open **HACS**.
+2. Search for **Sungrow EMS** and download it.
+3. Restart Home Assistant.
 
 <p align="center">
   <img src="https://raw.githubusercontent.com/Maximo101/sungrow_ems/main/docs/marketplace.png" alt="Home Assistant">
 </p>
+
+<details>
+<summary>Custom repository (fallback)</summary>
+
+If **Sungrow EMS** does not appear in search yet, add it manually:
+
+1. In **Settings → Marketplace** (HA 2026.11+) or **HACS** (HA 2026.10), open the menu (⋮) and choose **Add from link** / **Custom repositories**.
+2. Add `https://github.com/Maximo101/sungrow_ems` with category **Integration**.
+3. Find **Sungrow EMS**, download it, and restart Home Assistant.
+
+</details>
 
 ### Manual
 
@@ -311,7 +323,7 @@ See **[docs/PVOUTPUT.md](docs/PVOUTPUT.md)** for full setup steps, auto-source m
 
 ## Entities
 
-Up to three devices are created: the inverter, named after its model as read over Modbus (for example **SH10RS** or **SH20T**, or **Inverter** if the model code is unknown), **iHM** for the optional iHomeManager, and **AC22E-01** for the optional EV charger. Renaming them in Home Assistant is fine; entity IDs do not change.
+Up to five devices are created: the inverter, named after its model as read over Modbus (for example **SH10RS** or **SH20T**, or **Inverter** if the model code is unknown), **iHM** for the optional iHomeManager, **AC22E-01** for the optional EV charger, and **Battery** / **Battery 2** for optional individual SBR battery stacks. Renaming them in Home Assistant is fine; entity IDs do not change.
 Some rarely useful or unreliable sensors are disabled by default; enable them from the device page if you need them. Holding-register readbacks (settings) are diagnostic entities.
 See [Key metrics](#key-metrics) for the main entities, and [docs/ENTITIES_MAP.md](docs/ENTITIES_MAP.md) for every entity, the register behind it and whether it is enabled by default.
 
@@ -341,7 +353,7 @@ Five automation blueprints are in [`blueprints/automation/sungrow_ems/`](bluepri
 | Grid outage and restore alert | Notifies when the system goes off grid and when the grid is back. | [![Import](https://my.home-assistant.io/badges/blueprint_import.svg)](https://my.home-assistant.io/redirect/blueprint_import/?blueprint_url=https%3A%2F%2Fgithub.com%2FMaximo101%2Fsungrow_ems%2Fblob%2Fmain%2Fblueprints%2Fautomation%2Fsungrow_ems%2Fgrid_outage_alert.yaml) |
 | EV charger fault alert | Notifies when the EV charger reports a fault, with the fault code. | [![Import](https://my.home-assistant.io/badges/blueprint_import.svg)](https://my.home-assistant.io/redirect/blueprint_import/?blueprint_url=https%3A%2F%2Fgithub.com%2FMaximo101%2Fsungrow_ems%2Fblob%2Fmain%2Fblueprints%2Fautomation%2Fsungrow_ems%2Fev_charger_fault_alert.yaml) |
 | Free-energy window auto-charge | Automatically starts guarded `force_charge_start` during your daily free-energy or capped off-peak window and cancels cleanly when the cap margin is reached or the window ends, with optional extra cut-off actions and notifications. | [![Import](https://my.home-assistant.io/badges/blueprint_import.svg)](https://my.home-assistant.io/redirect/blueprint_import/?blueprint_url=https%3A%2F%2Fgithub.com%2FMaximo101%2Fsungrow_ems%2Fblob%2Fmain%2Fblueprints%2Fautomation%2Fsungrow_ems%2Ffree_energy_auto_charge.yaml) |
-| Peak FiT surplus export | Checks Overnight Planner surplus at peak FiT start, starts guarded `force_discharge_start` down to Required overnight SoC + an extra conservative buffer, supports an optional Toggle helper to skip/cancel on hot nights (with optional auto-reset at cut-off) and optional dynamic load-based export throttling (reduces discharge power when house load exceeds a threshold such as 1500 W and ramps back up when load drops), cancels at cut-off and sends a daily export credit / net cost summary. | [![Import](https://my.home-assistant.io/badges/blueprint_import.svg)](https://my.home-assistant.io/redirect/blueprint_import/?blueprint_url=https%3A%2F%2Fgithub.com%2FMaximo101%2Fsungrow_ems%2Fblob%2Fmain%2Fblueprints%2Fautomation%2Fsungrow_ems%2Fpeak_fit_surplus_export.yaml) |
+| Peak FiT surplus export | Checks Overnight Planner surplus at peak FiT start, starts guarded `force_discharge_start` down to Required overnight SoC + an extra conservative buffer, supports an optional Toggle helper to skip/cancel on hot nights (with optional auto-reset at cut-off) and optional dynamic load-based export throttling (reduces discharge power when house load exceeds a threshold such as 1500 W while keeping discharge at or above current house load so it never draws from the grid, and ramps back up when load drops), cancels at cut-off and sends a daily export credit / net cost summary. | [![Import](https://my.home-assistant.io/badges/blueprint_import.svg)](https://my.home-assistant.io/redirect/blueprint_import/?blueprint_url=https%3A%2F%2Fgithub.com%2FMaximo101%2Fsungrow_ems%2Fblob%2Fmain%2Fblueprints%2Fautomation%2Fsungrow_ems%2Fpeak_fit_surplus_export.yaml) |
 
 Or go to **Settings → Automations & scenes → Blueprints → Import blueprint** and paste the file's GitHub address. Each blueprint asks for the entity to watch and the notify action to call (for example `notify.mobile_app_my_phone`), and can run extra actions of your own.
 
