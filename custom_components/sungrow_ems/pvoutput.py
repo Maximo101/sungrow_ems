@@ -181,7 +181,12 @@ def _int_header(headers: Mapping[str, str], name: str) -> int | None:
 
 def _reset_header(headers: Mapping[str, str]) -> datetime | None:
     stamp = _int_header(headers, "X-Rate-Limit-Reset")
-    return None if stamp is None else dt_util.utc_from_timestamp(stamp)
+    if stamp is None:
+        return None
+    try:
+        return dt_util.utc_from_timestamp(stamp)
+    except (OverflowError, OSError, ValueError):
+        return None
 
 
 def parse_getsystem(text: str) -> PVOutputSystem:
@@ -537,10 +542,8 @@ PVOUTPUT_SOURCES: Final[dict[str, PVOutputSource]] = {
         ),
         PVOutputSource("battery_voltage", "voltage", _inv("mb_battery_voltage")),
         PVOutputSource("grid_frequency", "frequency", _inv("mb_grid_frequency")),
-        PVOutputSource("battery_soc", "percent", _inv("mb_battery_soc"), _positive),
-        PVOutputSource(
-            "battery_soc_ihm", "percent", _ihm("ihm_battery_soc"), _positive
-        ),
+        PVOutputSource("battery_soc", "percent", _inv("mb_battery_soc")),
+        PVOutputSource("battery_soc_ihm", "percent", _ihm("ihm_battery_soc")),
         PVOutputSource(
             "self_sufficient_pct", "percent", _derived("self_sufficient_pct")
         ),
@@ -837,14 +840,16 @@ def build_output_payload(
     (W) and the local time it happened. Missing values are left out.
     """
     payload: dict[str, int | str] = {}
-    for param, key in (
-        ("g", "pv_daily_energy"),
-        ("c", "daily_consumption"),
-        ("e", "daily_export"),
+    for param, keys in (
+        ("g", ("pv_daily_energy",)),
+        ("c", ("daily_consumption",)),
+        ("e", ("daily_export", "daily_pv_export")),
     ):
-        resolved = resolve_source(rt, "v1", key)  # "v1": clamps to >= 0
-        if resolved is not None:
-            payload[param] = int(resolved[1])
+        for key in keys:
+            resolved = resolve_source(rt, "v1", key)  # "v1": clamps to >= 0
+            if resolved is not None:
+                payload[param] = int(resolved[1])
+                break
     if peak is not None and peak[0] > 0:
         payload["pp"] = round(peak[0])
         payload["pt"] = dt_util.as_local(peak[1]).strftime("%H:%M")

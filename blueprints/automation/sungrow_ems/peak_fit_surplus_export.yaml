@@ -253,7 +253,8 @@ blueprint:
       selector:
         action:
 
-mode: single
+mode: queued
+max: 4
 max_exceeded: silent
 
 trigger_variables:
@@ -338,7 +339,9 @@ actions:
             then:
               - if:
                   - condition: template
-                    value_template: "{{ dynamic_load_throttle }}"
+                    value_template: >-
+                      {{ dynamic_load_throttle
+                         and (states(load_power_entity) | float(none) is not none) }}
                 then:
                   - variables:
                       initial_power_kw: >-
@@ -401,8 +404,9 @@ actions:
           - if:
               - condition: template
                 value_template: >-
-                  {{ ((target_kw | float) - (current_kw | float)) | abs
-                     >= (power_step_kw | float(1.0)) }}
+                  {{ states(load_power_entity) | float(none) is not none
+                     and (((target_kw | float) - (current_kw | float)) | abs
+                          >= (power_step_kw | float(1.0))) }}
             then:
               - action: sungrow_ems.force_charge_set_power
                 data:

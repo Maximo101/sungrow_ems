@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
+import re
 from typing import Any
 
 from homeassistant.components.diagnostics import async_redact_data
@@ -233,28 +234,36 @@ def _coordinator_payload(coordinator: SungrowEmsCoordinator) -> dict[str, Any]:
     }
 
 
+_PRIVATE_IPV4_RE = re.compile(
+    r"\b(?:192\.168\.\d{1,3}\.\d{1,3}|10\.\d{1,3}\.\d{1,3}\.\d{1,3}"
+    r"|172\.(?:1[6-9]|2\d|3[01])\.\d{1,3}\.\d{1,3})\b"
+)
+
+
 def _scrub_hosts(obj: Any, hosts: tuple[str, ...]) -> Any:
-    """Replace configured hostnames/IPs embedded in error strings."""
-    if not hosts:
-        return obj
+    """Replace configured hostnames/IPs (and private IPv4 literals) in strings."""
     if isinstance(obj, str):
         for host in hosts:
             if host in obj:
                 obj = obj.replace(host, "**REDACTED**")
-        return obj
+        return _PRIVATE_IPV4_RE.sub("**REDACTED**", obj)
     if isinstance(obj, dict):
         return {k: _scrub_hosts(v, hosts) for k, v in obj.items()}
     if isinstance(obj, list):
         return [_scrub_hosts(v, hosts) for v in obj]
+    if isinstance(obj, tuple):
+        return tuple(_scrub_hosts(v, hosts) for v in obj)
     return obj
 
 
 def _entry_hosts(entry: SungrowEmsConfigEntry) -> tuple[str, ...]:
-    return tuple(
+    # Sort longest-first so longer host/IP prefixes are redacted before shorter ones.
+    seen = {
         str(v)
         for k in (CONF_INVERTER_HOST, CONF_IHM_HOST, CONF_AC22_HOST)
         if (v := entry.data.get(k))
-    )
+    }
+    return tuple(sorted(seen, key=len, reverse=True))
 
 
 def _entry_payload(entry: SungrowEmsConfigEntry) -> dict[str, Any]:

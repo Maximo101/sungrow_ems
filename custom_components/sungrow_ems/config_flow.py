@@ -368,23 +368,19 @@ def _reconfigured_data(
 
 
 def _running_hub(
-    entry: ConfigEntry | None, name: str, host: str, port: int, device_id: int
+    entry: ConfigEntry | None, name: str, host: str, port: int
 ) -> SungrowModbusHub | None:
-    """The loaded entry's hub for this exact endpoint, if any.
+    """The loaded entry's hub for this exact host/port, if any.
 
     The iHM accepts one TCP connection per port, so a reconfigure that keeps
-    the same host/port must probe through the existing socket.
+    the same host/port must probe through the existing socket (passing the
+    requested unit ID per call).
     """
     if entry is None or entry.state is not ConfigEntryState.LOADED:
         return None
     runtime = getattr(entry, "runtime_data", None)
     for hub in getattr(runtime, "hubs", ()) or ():
-        if (
-            hub.name == name
-            and hub.host == host
-            and hub.port == port
-            and hub.device_id == device_id
-        ):
+        if hub.name == name and hub.host == host and hub.port == port:
             return hub
     return None
 
@@ -394,9 +390,11 @@ async def _async_probe(
 ) -> _ProbeInfo:
     """Connect to the inverter (and iHM if enabled) and read identity registers."""
     host = data[CONF_INVERTER_HOST]
+    if not host:
+        raise _ProbeError("cannot_connect")
     port = int(data[CONF_INVERTER_PORT])
     unit = int(data[CONF_INVERTER_DEVICE_ID])
-    existing = _running_hub(entry, "inverter", host, port, unit)
+    existing = _running_hub(entry, "inverter", host, port)
     hub = existing or SungrowModbusHub(
         host=host,
         port=port,
@@ -410,7 +408,8 @@ async def _async_probe(
             [
                 REGISTERS_BY_KEY["mb_serial_number"],
                 REGISTERS_BY_KEY["mb_device_type_code"],
-            ]
+            ],
+            device_id=unit,
         )
     except SungrowConnectionError as err:
         _LOGGER.debug("Inverter probe failed: %s", err)
@@ -439,7 +438,7 @@ async def _async_probe(
             raise _ProbeError("ihm_host_required")
         ihm_port = int(data[CONF_IHM_PORT])
         ihm_unit = int(data[CONF_IHM_DEVICE_ID])
-        existing_ihm = _running_hub(entry, "ihm", ihm_host, ihm_port, ihm_unit)
+        existing_ihm = _running_hub(entry, "ihm", ihm_host, ihm_port)
         ihm_hub = existing_ihm or SungrowModbusHub(
             host=ihm_host,
             port=ihm_port,
@@ -451,7 +450,8 @@ async def _async_probe(
         )
         try:
             ihm_decoded = await ihm_hub.async_read_registers(
-                [REGISTERS_BY_KEY["ihm_device_type_code"]]
+                [REGISTERS_BY_KEY["ihm_device_type_code"]],
+                device_id=ihm_unit,
             )
         except SungrowModbusError as err:
             _LOGGER.debug("iHM probe failed: %s", err)
@@ -471,7 +471,7 @@ async def _async_probe(
         ac22_port = int(data.get(CONF_AC22_PORT, DEFAULT_AC22_PORT))
         ac22_unit = int(data.get(CONF_AC22_DEVICE_ID, DEFAULT_AC22_DEVICE_ID))
         ac22_tls = bool(data.get(CONF_AC22_USE_TLS, DEFAULT_AC22_USE_TLS))
-        existing_ac22 = _running_hub(entry, "ac22", ac22_host, ac22_port, ac22_unit)
+        existing_ac22 = _running_hub(entry, "ac22", ac22_host, ac22_port)
         if existing_ac22 is not None and existing_ac22.use_tls != ac22_tls:
             existing_ac22 = None
         ac22_hub = existing_ac22 or SungrowModbusHub(
@@ -486,7 +486,8 @@ async def _async_probe(
         )
         try:
             await ac22_hub.async_read_registers(
-                [REGISTERS_BY_KEY["ac22_device_type_code"]]
+                [REGISTERS_BY_KEY["ac22_device_type_code"]],
+                device_id=ac22_unit,
             )
         except SungrowModbusError as err:
             _LOGGER.debug("AC22 probe failed: %s", err)
@@ -849,7 +850,12 @@ class SungrowEmsConfigFlow(_PVOutputSteps, ConfigFlow, domain=DOMAIN):
                 _LOGGER.exception("Unexpected error during Sungrow EMS reconfigure")
                 errors["base"] = "unknown"
             else:
-                if entry.unique_id is None or info.serial == entry.unique_id:
+                known_serials = {
+                    s
+                    for s in (entry.unique_id, entry.data.get("replaced_serial"))
+                    if s is not None
+                }
+                if not known_serials or info.serial in known_serials:
                     return self.async_update_reload_and_abort(entry, data=data)
                 if self._serial_used_elsewhere(info.serial, entry):
                     return self.async_abort(reason="already_configured")
@@ -882,12 +888,15 @@ class SungrowEmsConfigFlow(_PVOutputSteps, ConfigFlow, domain=DOMAIN):
                 info.serial,
                 info.model,
             )
-            return self.async_update_reload_and_abort(entry, data=self._data)
+            updated = {**self._data, "replaced_serial": info.serial}
+            return self.async_update_reload_and_abort(
+                entry, data=updated, title=f"Sungrow {info.model}"
+            )
         return self.async_show_form(
             step_id="reconfigure_replaced",
             data_schema=vol.Schema({}),
             description_placeholders={
-                "old_serial": str(entry.unique_id),
+                "old_serial": str(entry.data.get("replaced_serial") or entry.unique_id),
                 "new_serial": info.serial,
                 "model": info.model,
             },
@@ -896,7 +905,7 @@ class SungrowEmsConfigFlow(_PVOutputSteps, ConfigFlow, domain=DOMAIN):
     def _serial_used_elsewhere(self, serial: str, entry: ConfigEntry) -> bool:
         """True when another entry already owns this inverter."""
         return any(
-            other.unique_id == serial
+            serial in (other.unique_id, other.data.get("replaced_serial"))
             for other in self._async_current_entries(include_ignore=False)
             if other.entry_id != entry.entry_id
         )
@@ -933,21 +942,38 @@ class SungrowEmsOptionsFlow(_PVOutputSteps, OptionsFlowWithReload):
     async def async_step_init(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
+        errors: dict[str, str] = {}
         if user_input is not None:
-            self._general = _normalise_options(user_input)
-            self._free_energy_enabled = bool(user_input.get(CONF_FREE_ENERGY_ENABLED))
-            self._pricing_enabled = bool(user_input.get(CONF_PRICING_ENABLED))
-            self._planner_enabled = bool(user_input.get(CONF_PLANNER_ENABLED))
-            self._pv_enabled = bool(user_input.get(CONF_PVOUTPUT_ENABLED))
-            if user_input.get(CONF_CONTROL_ENABLED):
-                return await self.async_step_control()
-            # Off: keep the stored control settings so turning it back on
-            # later starts from them.
-            self._control = {
-                **control_options(self.config_entry.options),
-                CONF_CONTROL_ENABLED: False,
-            }
-            return await self._async_after_control()
+            inv_unit = int(
+                self.config_entry.data.get(
+                    CONF_INVERTER_DEVICE_ID, DEFAULT_INVERTER_DEVICE_ID
+                )
+            )
+            bat1 = int(user_input.get(CONF_BATTERY_UNIT, 0))
+            bat2 = int(user_input.get(CONF_BATTERY_2_UNIT, 0))
+            if (
+                (bat1 and bat1 == inv_unit)
+                or (bat2 and bat2 == inv_unit)
+                or (bat1 and bat2 and bat1 == bat2)
+            ):
+                errors["base"] = "battery_unit_conflict"
+            else:
+                self._general = _normalise_options(user_input)
+                self._free_energy_enabled = bool(
+                    user_input.get(CONF_FREE_ENERGY_ENABLED)
+                )
+                self._pricing_enabled = bool(user_input.get(CONF_PRICING_ENABLED))
+                self._planner_enabled = bool(user_input.get(CONF_PLANNER_ENABLED))
+                self._pv_enabled = bool(user_input.get(CONF_PVOUTPUT_ENABLED))
+                if user_input.get(CONF_CONTROL_ENABLED):
+                    return await self.async_step_control()
+                # Off: keep the stored control settings so turning it back on
+                # later starts from them.
+                self._control = {
+                    **control_options(self.config_entry.options),
+                    CONF_CONTROL_ENABLED: False,
+                }
+                return await self._async_after_control()
 
         current = {
             **_OPTION_DEFAULTS,
@@ -957,6 +983,7 @@ class SungrowEmsOptionsFlow(_PVOutputSteps, OptionsFlowWithReload):
             CONF_PVOUTPUT_ENABLED: False,
             CONF_CONTROL_ENABLED: False,
             **self.config_entry.options,
+            **(user_input or {}),
         }
         schema = vol.Schema(
             {
@@ -994,6 +1021,7 @@ class SungrowEmsOptionsFlow(_PVOutputSteps, OptionsFlowWithReload):
         return self.async_show_form(
             step_id="init",
             data_schema=self.add_suggested_values_to_schema(schema, current),
+            errors=errors,
         )
 
     async def async_step_control(

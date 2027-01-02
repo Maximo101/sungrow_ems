@@ -1406,13 +1406,14 @@
     }
 
     async _fetchHistory(force) {
-      if (!this._hass || this._fetching) return;
-      if (!force && Date.now() - this._lastFetch < 55_000) return;
+      if (!this._hass) return;
+      if (!force && (this._fetching || Date.now() - this._lastFetch < 55_000)) return;
 
       const series = this._getSeries();
       const entityIds = series.map((s) => s.entity).filter(Boolean);
       if (entityIds.length === 0) return;
 
+      const seq = (this._fetchSeq = (this._fetchSeq || 0) + 1);
       this._fetching = true;
       try {
         const now = new Date();
@@ -1426,22 +1427,30 @@
           no_attributes: true,
           significant_changes_only: false,
         });
+        if (seq !== this._fetchSeq) return;
 
         const parsed = {};
-        for (const eid of entityIds) {
+        for (const s of series) {
+          const eid = s.entity;
           const raw = res?.[eid] || [];
+          const unit = String(
+            this._hass?.states?.[eid]?.attributes?.unit_of_measurement || ""
+          ).trim();
+          const scale = !s.isSoc && unit.toLowerCase() === "kw" ? 1000 : 1;
+          const sign =
+            s.key === "grid" && eid === DEFAULT_ENTITIES.gridPowerFallback ? -1 : 1;
           const pts = [];
           for (const item of raw) {
             const val = Number(item.s);
             if (!Number.isFinite(val)) continue;
             // HA minimal_response uses epoch seconds in `lu`
             const ts = typeof item.lu === "number" ? item.lu * 1000 : Date.parse(item.lu);
-            if (Number.isFinite(ts)) pts.push({ t: ts, v: val });
+            if (Number.isFinite(ts)) pts.push({ t: ts, v: val * scale * sign });
           }
           // Append live point
           const liveVal = getNumericState(this._hass, eid);
           if (liveVal !== null) {
-            pts.push({ t: now.getTime(), v: liveVal });
+            pts.push({ t: now.getTime(), v: liveVal * scale * sign });
           }
           parsed[eid] = pts;
         }
@@ -1450,8 +1459,10 @@
       } catch (_err) {
         // Keep last rendered history on transient WS errors
       } finally {
-        this._fetching = false;
-        this._render();
+        if (seq === this._fetchSeq) {
+          this._fetching = false;
+          this._render();
+        }
       }
     }
 
@@ -1470,6 +1481,9 @@
         const pts = this._history[s.entity] || [];
         if (pts.length === 0) continue;
         let pIdx = 0;
+        while (pIdx < pts.length && pts[pIdx].t < startMs) {
+          pIdx++;
+        }
         let lastVal = null;
         for (let b = 0; b <= nowBucket; b++) {
           const bEnd = startMs + (b + 1) * stepMs;
@@ -2678,8 +2692,8 @@
     }
 
     async _fetchStats(force) {
-      if (!this._hass || this._fetching) return;
-      if (!force && Date.now() - this._lastFetch < 55_000) return;
+      if (!this._hass) return;
+      if (!force && (this._fetching || Date.now() - this._lastFetch < 55_000)) return;
       const series = this._getSeries();
       const costIds = this._getCostEntities();
       const statisticIds = [
@@ -2693,6 +2707,7 @@
         return;
       }
 
+      const seq = (this._fetchSeq = (this._fetchSeq || 0) + 1);
       this._fetching = true;
       try {
         const now = new Date();
@@ -2719,37 +2734,45 @@
           period,
           types: ["change"],
         });
+        if (seq !== this._fetchSeq) return;
         this._stats = res || {};
         this._lastFetch = Date.now();
       } catch (_err) {
-        this._stats = this._stats || {};
+        if (seq === this._fetchSeq) {
+          this._stats = this._stats || {};
+        }
       } finally {
-        this._fetching = false;
-        this._render();
+        if (seq === this._fetchSeq) {
+          this._fetching = false;
+          this._render();
+        }
       }
     }
 
     _buildBuckets(series) {
       const now = new Date();
+      const yr = now.getFullYear();
       const buckets = [];
       if (this._range === "day") {
-        const base = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 0, 0, 0, 0);
         for (let h = 0; h < 24; h++) {
-          const ts = base.getTime() + h * 3600_000;
+          const dt = new Date(yr, now.getMonth(), now.getDate(), h, 0, 0, 0);
+          const nextDt = new Date(yr, now.getMonth(), now.getDate(), h + 1, 0, 0, 0);
           buckets.push({
-            ts,
+            ts: dt.getTime(),
+            endTs: nextDt.getTime(),
             label: `${String(h).padStart(2, "0")}:00`,
             short: h % 4 === 0 ? `${String(h).padStart(2, "0")}` : "",
             values: {},
           });
         }
       } else if (this._range === "year") {
-        const yr = now.getFullYear();
         for (let m = 0; m < 12; m++) {
           const dt = new Date(yr, m, 1, 0, 0, 0, 0);
+          const nextDt = new Date(yr, m + 1, 1, 0, 0, 0, 0);
           const mon = dt.toLocaleDateString(undefined, { month: "short" });
           buckets.push({
             ts: dt.getTime(),
+            endTs: nextDt.getTime(),
             month: m,
             label: `${mon} ${yr}`,
             short: m % 2 === 0 ? mon : "",
@@ -2758,29 +2781,38 @@
         }
       } else {
         const days = this._range === "week" ? 7 : 30;
-        const start = new Date(now.getFullYear(), now.getMonth(), now.getDate() - (days - 1), 0, 0, 0, 0);
+        const start = new Date(yr, now.getMonth(), now.getDate() - (days - 1), 0, 0, 0, 0);
         for (let d = 0; d < days; d++) {
           const dt = new Date(start.getFullYear(), start.getMonth(), start.getDate() + d);
+          const nextDt = new Date(start.getFullYear(), start.getMonth(), start.getDate() + d + 1);
           const label = `${dt.getDate()}/${dt.getMonth() + 1}`;
           const short = days === 7 ? dt.toLocaleDateString(undefined, { weekday: "short" }) : d % 5 === 0 ? label : "";
-          buckets.push({ ts: dt.getTime(), label, short, values: {} });
+          buckets.push({ ts: dt.getTime(), endTs: nextDt.getTime(), label, short, values: {} });
         }
       }
 
-      const stepMs = this._range === "day" ? 3600_000 : 86400_000;
       const stats = this._stats || {};
       for (const s of series) {
         const rows = stats[s.entity] || [];
+        const unit = String(
+          this._hass?.states?.[s.entity]?.attributes?.unit_of_measurement || ""
+        )
+          .trim()
+          .toLowerCase();
+        const scale = unit === "wh" ? 0.001 : unit === "mwh" ? 1000 : 1;
         for (const r of rows) {
           const ch = Number(r.change);
           if (!Number.isFinite(ch) || ch <= 0) continue;
           const rTs = typeof r.start === "number" ? r.start : Date.parse(r.start);
-          const idx =
-            this._range === "year"
-              ? new Date(rTs).getMonth()
-              : buckets.findIndex((b) => rTs >= b.ts && rTs < b.ts + stepMs);
+          let idx = -1;
+          if (this._range === "year") {
+            const rDate = new Date(rTs);
+            if (rDate.getFullYear() === yr) idx = rDate.getMonth();
+          } else {
+            idx = buckets.findIndex((b) => rTs >= b.ts && rTs < b.endTs);
+          }
           if (idx >= 0 && idx < buckets.length) {
-            buckets[idx].values[s.key] = (buckets[idx].values[s.key] || 0) + ch;
+            buckets[idx].values[s.key] = (buckets[idx].values[s.key] || 0) + ch * scale;
           }
         }
       }
@@ -3074,9 +3106,14 @@
     set hass(hass) {
       this._hass = hass;
       const e = this._resolve();
-      const sig = Object.values(e)
-        .map((id) => `${id}:${id && hass?.states?.[id] ? hass.states[id].state : ""}`)
-        .join("|");
+      const pricePeriod =
+        (e.price && hass?.states?.[e.price]?.attributes?.tariff_period) || "";
+      const fitPeriod =
+        (e.fit && hass?.states?.[e.fit]?.attributes?.tariff_period) || "";
+      const sig =
+        Object.values(e)
+          .map((id) => `${id}:${id && hass?.states?.[id] ? hass.states[id].state : ""}`)
+          .join("|") + `|${pricePeriod}|${fitPeriod}`;
       if (sig !== this._lastSig) {
         this._lastSig = sig;
         this._render();
@@ -3115,14 +3152,14 @@
             <div class="tile" data-entity="${escapeHtml(e.price)}">
               <div class="bar" style="background:${COLORS.grid}"></div>
               <div>
-                <div class="lbl">Current price${pricePeriod ? ` · ${escapeHtml(pricePeriod.replace("_", " "))}` : ""}</div>
+                <div class="lbl">Current price${pricePeriod ? ` · ${escapeHtml(String(pricePeriod).replace(/_/g, " "))}` : ""}</div>
                 <div class="val">${priceVal !== null ? `${escapeHtml(formatCurrency(priceVal, currency, 3))}<span class="u">/kWh</span>` : "--"}</div>
               </div>
             </div>
             <div class="tile" data-entity="${escapeHtml(e.fit)}">
               <div class="bar" style="background:${COLORS.gridExport}"></div>
               <div>
-                <div class="lbl">Feed-in tariff${fitPeriod ? ` · ${escapeHtml(fitPeriod.replace("_", " "))}` : ""}</div>
+                <div class="lbl">Feed-in tariff${fitPeriod ? ` · ${escapeHtml(String(fitPeriod).replace(/_/g, " "))}` : ""}</div>
                 <div class="val">${fitVal !== null ? `${escapeHtml(formatCurrency(fitVal, currency, 3))}<span class="u">/kWh</span>` : "--"}</div>
               </div>
             </div>
@@ -3381,6 +3418,8 @@
           .map((id) => `${id}:${id && hass?.states?.[id] ? hass.states[id].state : ""}`)
           .join("|") +
         `|${loadAttrs?.next_refill_time || ""}|${loadAttrs?.refill_source || ""}` +
+        `|${loadAttrs?.low_solar_active ?? ""}|${loadAttrs?.hours_to_refill ?? ""}` +
+        `|${loadAttrs?.learned_days ?? ""}|${loadAttrs?.forecast_tomorrow_kwh ?? ""}` +
         `|${e.manualRate ?? ""}|${fitAttrs?.fit_peak_rate ?? ""}|${fitAttrs?.fit_peak_cap_kwh ?? ""}` +
         `|${fitAttrs?.fit_peak_used_kwh ?? ""}|${fitAttrs?.fit_default_rate ?? ""}`;
       if (sig !== this._lastSig) {
@@ -3839,8 +3878,8 @@
     }
 
     async _fetchStats(force) {
-      if (!this._hass || this._fetching) return;
-      if (!force && Date.now() - this._lastFetch < 55_000) return;
+      if (!this._hass) return;
+      if (!force && (this._fetching || Date.now() - this._lastFetch < 55_000)) return;
 
       const e = this._resolveEntities();
       const statisticIds = Object.values(e).filter(Boolean);
@@ -3850,6 +3889,7 @@
         return;
       }
 
+      const seq = (this._fetchSeq = (this._fetchSeq || 0) + 1);
       this._fetching = true;
       try {
         const now = new Date();
@@ -3877,13 +3917,18 @@
           period,
           types: ["change"],
         });
+        if (seq !== this._fetchSeq) return;
         this._stats = res || {};
         this._lastFetch = Date.now();
       } catch (_err) {
-        this._stats = this._stats || {};
+        if (seq === this._fetchSeq) {
+          this._stats = this._stats || {};
+        }
       } finally {
-        this._fetching = false;
-        this._render();
+        if (seq === this._fetchSeq) {
+          this._fetching = false;
+          this._render();
+        }
       }
     }
 
@@ -4306,7 +4351,10 @@
     set hass(hass) {
       this._hass = hass;
       const e = this._resolve();
-      const activeAttrs = e.active && hass?.states?.[e.active]?.attributes;
+      const activeAttrs =
+        (e.active && hass?.states?.[e.active]?.attributes) ||
+        (e.used && hass?.states?.[e.used]?.attributes) ||
+        (e.remaining && hass?.states?.[e.remaining]?.attributes);
       const sig =
         Object.values(e)
           .map((id) => `${id}:${id && hass?.states?.[id] ? hass.states[id].state : ""}`)
@@ -4708,45 +4756,6 @@
     _resolve() {
       const cfg = this._config;
       const excludeEv = Boolean(cfg.exclude_ev);
-      const powerA =
-        cfg.phase_a_power_entity ||
-        (excludeEv
-          ? findOptionalEntity(
-              this._hass,
-              [DEFAULT_ENTITIES.backupPhaseAHousePower, DEFAULT_ENTITIES.backupPhaseAPower],
-              "_backup_phase_a_house_power"
-            )
-          : findOptionalEntity(
-              this._hass,
-              DEFAULT_ENTITIES.backupPhaseAPower,
-              "_backup_phase_a_power"
-            ));
-      const powerB =
-        cfg.phase_b_power_entity ||
-        (excludeEv
-          ? findOptionalEntity(
-              this._hass,
-              [DEFAULT_ENTITIES.backupPhaseBHousePower, DEFAULT_ENTITIES.backupPhaseBPower],
-              "_backup_phase_b_house_power"
-            )
-          : findOptionalEntity(
-              this._hass,
-              DEFAULT_ENTITIES.backupPhaseBPower,
-              "_backup_phase_b_power"
-            ));
-      const powerC =
-        cfg.phase_c_power_entity ||
-        (excludeEv
-          ? findOptionalEntity(
-              this._hass,
-              [DEFAULT_ENTITIES.backupPhaseCHousePower, DEFAULT_ENTITIES.backupPhaseCPower],
-              "_backup_phase_c_house_power"
-            )
-          : findOptionalEntity(
-              this._hass,
-              DEFAULT_ENTITIES.backupPhaseCPower,
-              "_backup_phase_c_power"
-            ));
       const houseA = findOptionalEntity(
         this._hass,
         DEFAULT_ENTITIES.backupPhaseAHousePower,
@@ -4762,6 +4771,41 @@
         DEFAULT_ENTITIES.backupPhaseCHousePower,
         "_backup_phase_c_house_power"
       );
+      const rawA =
+        cfg.phase_a_power_entity ||
+        findOptionalEntity(
+          this._hass,
+          DEFAULT_ENTITIES.backupPhaseAPower,
+          "_backup_phase_a_power"
+        );
+      const rawB =
+        cfg.phase_b_power_entity ||
+        findOptionalEntity(
+          this._hass,
+          DEFAULT_ENTITIES.backupPhaseBPower,
+          "_backup_phase_b_power"
+        );
+      const rawC =
+        cfg.phase_c_power_entity ||
+        findOptionalEntity(
+          this._hass,
+          DEFAULT_ENTITIES.backupPhaseCPower,
+          "_backup_phase_c_power"
+        );
+      const isDefaultRaw = (id, def, suffix) =>
+        !id || id === def || id.endsWith(suffix);
+      const powerA =
+        excludeEv && houseA && isDefaultRaw(cfg.phase_a_power_entity, DEFAULT_ENTITIES.backupPhaseAPower, "_backup_phase_a_power")
+          ? houseA
+          : rawA;
+      const powerB =
+        excludeEv && houseB && isDefaultRaw(cfg.phase_b_power_entity, DEFAULT_ENTITIES.backupPhaseBPower, "_backup_phase_b_power")
+          ? houseB
+          : rawB;
+      const powerC =
+        excludeEv && houseC && isDefaultRaw(cfg.phase_c_power_entity, DEFAULT_ENTITIES.backupPhaseCPower, "_backup_phase_c_power")
+          ? houseC
+          : rawC;
       const energyA =
         cfg.phase_a_energy_entity ||
         findOptionalEntity(

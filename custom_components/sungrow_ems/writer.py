@@ -274,7 +274,7 @@ class SafeWriter:
             raise WriteRefused(
                 key,
                 "unverified",
-                "unverified register; turn on 'Allow unverified writes'",
+                "unverified register cannot be written",
             )
         if value is not None:
             self._validate(target, value, bounds)
@@ -411,7 +411,7 @@ class SafeWriter:
     ) -> dict[str, list[float]]:
         """Export 24 h write timestamps as wall-clock epoch seconds for persistence."""
         mono_now = self._clock()
-        wall = time.time() if wall_now is None else float(wall_now)
+        wall = self._wall() if wall_now is None else float(wall_now)
         out: dict[str, list[float]] = {}
         for key, st in self._state.items():
             self._prune(st, mono_now)
@@ -434,7 +434,7 @@ class SafeWriter:
         if not isinstance(data, Mapping):
             return
         mono_now = self._clock()
-        wall = time.time() if wall_now is None else float(wall_now)
+        wall = self._wall() if wall_now is None else float(wall_now)
         for key, raw_times in data.items():
             if key not in WRITE_TARGETS or not isinstance(raw_times, list):
                 continue
@@ -492,7 +492,7 @@ class SafeWriter:
                 raise WriteRefused(
                     key,
                     "unverified",
-                    f"0x{code:02X} is unverified; turn on 'Allow unverified writes'",
+                    f"0x{code:02X} is unverified and cannot be written",
                 )
             allowed = ", ".join(f"0x{c:02X}" for c in sorted(target.allowed))
             raise WriteRefused(

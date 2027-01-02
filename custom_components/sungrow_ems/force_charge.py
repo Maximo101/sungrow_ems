@@ -35,6 +35,7 @@ writes them, and a warning is logged if they changed during the session.
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import Callable
 from dataclasses import asdict, dataclass, field
 from datetime import datetime, timedelta
@@ -157,6 +158,7 @@ class ForceChargeManager:
         self._external_polls = 0
         self._last_watched_updated: datetime | None = None
         self._finishing = False
+        self._lock = asyncio.Lock()
 
     # -- persistence ------------------------------------------------------------
 
@@ -173,8 +175,9 @@ class ForceChargeManager:
             session.method,
             session.target_soc,
         )
-        self.session = session
-        await self._async_finish(ForceChargeState.ABORTED, "restart")
+        async with self._lock:
+            self.session = session
+            await self._async_finish_locked(ForceChargeState.ABORTED, "restart")
 
     async def _async_save(self) -> None:
         await self._store.async_save(
@@ -222,161 +225,189 @@ class ForceChargeManager:
         direction: Direction | str = Direction.CHARGE,
     ) -> Session:
         """Start a forced charge or discharge. Raises ServiceValidationError / HomeAssistantError."""
-        if self.active or self._finishing:
-            raise _invalid(
-                "force_charge_active",
-                "a forced charge or discharge is already running",
+        async with self._lock:
+            if self.active or self._finishing or self.session is not None:
+                msg = (
+                    "previous forced charge/discharge settings are still pending restore; "
+                    "wait for restore to finish first"
+                    if self.session is not None and self.session.restore_pending
+                    else "a forced charge or discharge is already running"
+                )
+                raise _invalid("force_charge_active", msg)
+            chosen_dir = Direction(direction)
+            chosen = Method(method) if method else self.default_method()
+            if chosen_dir is Direction.DISCHARGE and chosen is Method.RESERVE:
+                raise _invalid(
+                    "force_charge_method",
+                    "reserve method is only for forced charging; use ihm_compulsory or inverter_compulsory",
+                )
+            if chosen is Method.INVERTER_COMPULSORY and self.controller.has_ihm:
+                raise _invalid(
+                    "force_charge_method",
+                    "inverter_compulsory is not allowed behind an iHomeManager "
+                    "(it drives the inverter in External EMS mode); use ihm_compulsory"
+                    + (" or reserve" if chosen_dir is Direction.CHARGE else ""),
+                )
+            if chosen is Method.IHM_COMPULSORY and not self.controller.has_ihm:
+                raise _invalid(
+                    "force_charge_method", "ihm_compulsory needs the iHomeManager"
+                )
+
+            soc = self.controller.battery_soc()
+            if soc is None:
+                raise _invalid("force_charge_soc", "battery SoC is not available")
+            if chosen is Method.RESERVE:
+                # 13100 has 1 % resolution: aim for exactly what the inverter holds.
+                target_soc = float(round(target_soc))
+            if chosen_dir is Direction.CHARGE:
+                max_soc = self.controller.value("mb_max_soc") or 100.0
+                if not 0 < target_soc <= min(100.0, max_soc):
+                    raise _invalid(
+                        "force_charge_soc",
+                        f"target must be above 0 and at most Max SoC ({max_soc:g} %)",
+                    )
+                if soc >= target_soc:
+                    raise _invalid(
+                        "force_charge_soc",
+                        f"battery is already at {soc:g} % (target {target_soc:g} %)",
+                    )
+            else:
+                min_soc = self.controller.value("mb_min_soc")
+                reserve_soc = self.controller.value("mb_backup_reserve_soc")
+                if min_soc is None and reserve_soc is None:
+                    raise _invalid(
+                        "force_charge_soc",
+                        "minimum SoC and backup reserve are not available yet",
+                    )
+                floor_soc = max(
+                    float(min_soc) if min_soc is not None else 0.0,
+                    float(reserve_soc) if reserve_soc is not None else 0.0,
+                )
+                if target_soc < floor_soc:
+                    raise _invalid(
+                        "force_charge_soc",
+                        f"target must be at least {floor_soc:g} % "
+                        "(max of Min SoC and Backup reserve)",
+                    )
+                if target_soc >= 100.0:
+                    raise _invalid("force_charge_soc", "target must be below 100 %")
+                if soc <= target_soc:
+                    raise _invalid(
+                        "force_charge_soc",
+                        f"battery is already at {soc:g} % (target {target_soc:g} %)",
+                    )
+            if chosen is Method.RESERVE:
+                power_kw = None
+                low, _high = self.controller.reserve_bounds()
+                if target_soc < low:
+                    raise _invalid(
+                        "force_charge_soc", f"reserve target below Min SoC {low:g} %"
+                    )
+            else:
+                power_kw = self._power(chosen, power_kw, chosen_dir)
+
+            timeout = int(timeout_minutes or self.default_timeout_minutes)
+            now = dt_util.utcnow()
+            session = Session(
+                method=str(chosen),
+                target_soc=float(target_soc),
+                power_kw=power_kw,
+                started=now.isoformat(),
+                deadline=(now + timedelta(minutes=timeout)).isoformat(),
+                start_soc=soc,
+                direction=str(chosen_dir),
             )
-        chosen_dir = Direction(direction)
-        chosen = Method(method) if method else self.default_method()
-        if chosen_dir is Direction.DISCHARGE and chosen is Method.RESERVE:
-            raise _invalid(
-                "force_charge_method",
-                "reserve method is only for forced charging; use ihm_compulsory or inverter_compulsory",
+
+            # 1. Fresh snapshot of everything this method touches.
+            writer = self.controller.writer
+            try:
+                for key in _PLAN[chosen]:
+                    writer.check(key)
+                    session.previous[key] = await writer.async_read(key)
+            except WriteRefused as err:
+                raise _invalid("write_refused", str(err)) from err
+            except (WriteError, SungrowModbusError) as err:
+                raise HomeAssistantError(
+                    translation_domain=DOMAIN,
+                    translation_key="write_failed",
+                    translation_placeholders={"error": f"snapshot failed: {err}"},
+                ) from err
+            if chosen is Method.IHM_COMPULSORY:
+                mode = int(session.previous["ihm_ems_mode"])
+                if mode == IHM_MODE_VPP:
+                    raise _invalid(
+                        "force_charge_mode",
+                        "the iHM is in VPP mode (an external system controls it)",
+                    )
+                if mode not in (IHM_MODE_SELF_CONSUMPTION, IHM_MODE_COMPULSORY):
+                    raise _invalid(
+                        "force_charge_mode",
+                        f"the iHM EMS mode code {mode} is not mapped, so restoring it is "
+                        "untested; switch to Self-consumption in the app first",
+                    )
+            session.schedule = await self._read_schedule()
+            session.ev_charger_mode = self.controller.value("ihm_charger_mode")
+
+            # 2. Persist before the first write, so a crash still restores.
+            self.session = session
+            self.state = (
+                ForceChargeState.DISCHARGING
+                if chosen_dir is Direction.DISCHARGE
+                else ForceChargeState.CHARGING
             )
-        if chosen is Method.INVERTER_COMPULSORY and self.controller.has_ihm:
-            raise _invalid(
-                "force_charge_method",
-                "inverter_compulsory is not allowed behind an iHomeManager "
-                "(it drives the inverter in External EMS mode); use ihm_compulsory"
-                + (" or reserve" if chosen_dir is Direction.CHARGE else ""),
+            self.last_reason = None
+            self._external_polls = 0
+            await self._async_save()
+
+            # 3. Apply. Any failure restores what was already changed.
+            try:
+                for key in _PLAN[chosen]:
+                    await writer.async_write(
+                        key,
+                        self._apply_value(chosen, key, session),
+                        bounds=self._bounds(key, chosen_dir),
+                    )
+                    session.applied.append(key)
+                    await self._async_save()
+            except WriteRefused as err:
+                _LOGGER.warning("Forced %s refused: %s", chosen_dir, err)
+                if session.applied:
+                    await self._async_finish_locked(
+                        ForceChargeState.ABORTED, f"start refused: {err}"
+                    )
+                else:
+                    self.session = None
+                    self.state = ForceChargeState.IDLE
+                    await self._async_save()
+                    self.controller.async_notify()
+                raise ServiceValidationError(
+                    translation_domain=DOMAIN,
+                    translation_key="write_refused",
+                    translation_placeholders={"error": str(err)},
+                ) from err
+            except (WriteError, SungrowModbusError) as err:
+                _LOGGER.warning("Forced %s could not start: %s", chosen_dir, err)
+                await self._async_finish_locked(
+                    ForceChargeState.ABORTED, f"start failed: {err}"
+                )
+                raise HomeAssistantError(
+                    translation_domain=DOMAIN,
+                    translation_key="write_failed",
+                    translation_placeholders={"error": str(err)},
+                ) from err
+
+            _LOGGER.info(
+                "Forced %s started: %s to %s %% (from %s %%)%s, timeout %d min",
+                chosen_dir,
+                chosen,
+                target_soc,
+                soc,
+                f" at {power_kw} kW" if power_kw is not None else "",
+                timeout,
             )
-        if chosen is Method.IHM_COMPULSORY and not self.controller.has_ihm:
-            raise _invalid(
-                "force_charge_method", "ihm_compulsory needs the iHomeManager"
-            )
-
-        soc = self.controller.battery_soc()
-        if soc is None:
-            raise _invalid("force_charge_soc", "battery SoC is not available")
-        if chosen_dir is Direction.CHARGE:
-            max_soc = self.controller.value("mb_max_soc") or 100.0
-            if not 0 < target_soc <= min(100.0, max_soc):
-                raise _invalid(
-                    "force_charge_soc",
-                    f"target must be above 0 and at most Max SoC ({max_soc:g} %)",
-                )
-            if soc >= target_soc:
-                raise _invalid(
-                    "force_charge_soc",
-                    f"battery is already at {soc:g} % (target {target_soc:g} %)",
-                )
-        else:
-            min_soc = self.controller.value("mb_min_soc")
-            reserve_soc = self.controller.value("mb_backup_reserve_soc")
-            floor_soc = max(
-                float(min_soc) if min_soc is not None else 0.0,
-                float(reserve_soc) if reserve_soc is not None else 0.0,
-            )
-            if target_soc < floor_soc:
-                raise _invalid(
-                    "force_charge_soc",
-                    f"target must be at least {floor_soc:g} % "
-                    "(max of Min SoC and Backup reserve)",
-                )
-            if target_soc >= 100.0:
-                raise _invalid("force_charge_soc", "target must be below 100 %")
-            if soc <= target_soc:
-                raise _invalid(
-                    "force_charge_soc",
-                    f"battery is already at {soc:g} % (target {target_soc:g} %)",
-                )
-        if chosen is Method.RESERVE:
-            # 13100 has 1 % resolution: aim for exactly what the inverter holds.
-            target_soc = float(round(target_soc))
-            power_kw = None
-            low, _high = self.controller.reserve_bounds()
-            if target_soc < low:
-                raise _invalid(
-                    "force_charge_soc", f"reserve target below Min SoC {low:g} %"
-                )
-        else:
-            power_kw = self._power(chosen, power_kw, chosen_dir)
-
-        timeout = int(timeout_minutes or self.default_timeout_minutes)
-        now = dt_util.utcnow()
-        session = Session(
-            method=str(chosen),
-            target_soc=float(target_soc),
-            power_kw=power_kw,
-            started=now.isoformat(),
-            deadline=(now + timedelta(minutes=timeout)).isoformat(),
-            start_soc=soc,
-            direction=str(chosen_dir),
-        )
-
-        # 1. Fresh snapshot of everything this method touches.
-        writer = self.controller.writer
-        try:
-            for key in _PLAN[chosen]:
-                writer.check(key)
-                session.previous[key] = await writer.async_read(key)
-        except WriteRefused as err:
-            raise _invalid("write_refused", str(err)) from err
-        except (WriteError, SungrowModbusError) as err:
-            raise HomeAssistantError(
-                translation_domain=DOMAIN,
-                translation_key="write_failed",
-                translation_placeholders={"error": f"snapshot failed: {err}"},
-            ) from err
-        if chosen is Method.IHM_COMPULSORY:
-            mode = int(session.previous["ihm_ems_mode"])
-            if mode == IHM_MODE_VPP:
-                raise _invalid(
-                    "force_charge_mode",
-                    "the iHM is in VPP mode (an external system controls it)",
-                )
-            if mode not in (IHM_MODE_SELF_CONSUMPTION, IHM_MODE_COMPULSORY):
-                raise _invalid(
-                    "force_charge_mode",
-                    f"the iHM EMS mode code {mode} is not mapped, so restoring it is "
-                    "untested; switch to Self-consumption in the app first",
-                )
-        session.schedule = await self._read_schedule()
-        session.ev_charger_mode = self.controller.value("ihm_charger_mode")
-
-        # 2. Persist before the first write, so a crash still restores.
-        self.session = session
-        self.state = (
-            ForceChargeState.DISCHARGING
-            if chosen_dir is Direction.DISCHARGE
-            else ForceChargeState.CHARGING
-        )
-        self.last_reason = None
-        self._external_polls = 0
-        await self._async_save()
-
-        # 3. Apply. Any failure restores what was already changed.
-        try:
-            for key in _PLAN[chosen]:
-                await writer.async_write(
-                    key,
-                    self._apply_value(chosen, key, session),
-                    bounds=self._bounds(key),
-                )
-                session.applied.append(key)
-                await self._async_save()
-        except (WriteError, SungrowModbusError) as err:
-            _LOGGER.warning("Forced %s could not start: %s", chosen_dir, err)
-            await self._async_finish(ForceChargeState.ABORTED, f"start failed: {err}")
-            raise HomeAssistantError(
-                translation_domain=DOMAIN,
-                translation_key="write_failed",
-                translation_placeholders={"error": str(err)},
-            ) from err
-
-        _LOGGER.info(
-            "Forced %s started: %s to %s %% (from %s %%)%s, timeout %d min",
-            chosen_dir,
-            chosen,
-            target_soc,
-            soc,
-            f" at {power_kw} kW" if power_kw is not None else "",
-            timeout,
-        )
-        self._arm(timeout * 60.0)
-        self.controller.async_notify()
-        return session
+            self._arm(timeout * 60.0)
+            self.controller.async_notify()
+            return session
 
     async def async_set_power(self, power_kw: float) -> float:
         """Adjust charge/discharge power while a Compulsory session is active.
@@ -385,64 +416,70 @@ class ForceChargeManager:
         SafeWriter without touching the mode/command registers or the stored
         ``previous`` snapshot that will be restored when the session ends.
         """
-        if not self.active or self._finishing or self.session is None:
-            raise _invalid(
-                "force_charge_idle",
-                "no forced charge or discharge is running",
-            )
-        method = Method(self.session.method)
-        if method is Method.RESERVE:
-            raise _invalid(
-                "force_charge_method",
-                "reserve method does not use a power setpoint",
-            )
-        new_kw = round(float(power_kw), 1)
-        if new_kw <= 0:
-            raise _invalid("force_charge_power", "power must be above 0 kW")
-        if method is Method.IHM_COMPULSORY:
-            key = "ihm_charge_power"
-            value: float | int = new_kw
-        else:
-            key = "inverter_charge_power"
-            value = round(new_kw * 1000)
+        async with self._lock:
+            if not self.active or self._finishing or self.session is None:
+                raise _invalid(
+                    "force_charge_idle",
+                    "no forced charge or discharge is running",
+                )
+            method = Method(self.session.method)
+            if method is Method.RESERVE:
+                raise _invalid(
+                    "force_charge_method",
+                    "reserve method does not use a power setpoint",
+                )
+            new_kw = round(float(power_kw), 1)
+            if new_kw <= 0:
+                raise _invalid("force_charge_power", "power must be above 0 kW")
+            if method is Method.IHM_COMPULSORY:
+                key = "ihm_charge_power"
+                value: float | int = new_kw
+            else:
+                key = "inverter_charge_power"
+                value = round(new_kw * 1000)
 
-        result = await self.controller.async_write(key, value, bounds=self._bounds(key))
-        self.session.power_kw = new_kw
-        await self._async_save()
-        if result.changed:
-            _LOGGER.info(
-                "Forced %s power updated to %.1f kW (%s)",
-                self.session.direction,
-                new_kw,
-                method,
+            direction = Direction(self.session.direction)
+            result = await self.controller.async_write(
+                key, value, bounds=self._bounds(key, direction)
             )
-        self.controller.async_notify()
-        return new_kw
+            self.session.power_kw = new_kw
+            await self._async_save()
+            if result.changed:
+                _LOGGER.info(
+                    "Forced %s power updated to %.1f kW (%s)",
+                    self.session.direction,
+                    new_kw,
+                    method,
+                )
+            self.controller.async_notify()
+            return new_kw
 
     async def async_cancel(self, *, direction: Direction | None = None) -> None:
-        if not self.active:
-            raise _invalid(
-                "force_charge_idle",
-                f"no forced {direction} is running"
-                if direction is not None
-                else "no forced charge or discharge is running",
-            )
-        if (
-            direction is not None
-            and self.session is not None
-            and self.session.direction != str(direction)
-        ):
-            raise _invalid("force_charge_idle", f"no forced {direction} is running")
-        await self._async_finish(ForceChargeState.ABORTED, "cancelled")
+        async with self._lock:
+            if not self.active:
+                raise _invalid(
+                    "force_charge_idle",
+                    f"no forced {direction} is running"
+                    if direction is not None
+                    else "no forced charge or discharge is running",
+                )
+            if (
+                direction is not None
+                and self.session is not None
+                and self.session.direction != str(direction)
+            ):
+                raise _invalid("force_charge_idle", f"no forced {direction} is running")
+            await self._async_finish_locked(ForceChargeState.ABORTED, "cancelled")
 
     async def async_shutdown(self) -> None:
         """HA stop or entry unload: restore now (the iHM has no heartbeat)."""
-        if self.active and not self._finishing:
-            await self._async_finish(ForceChargeState.ABORTED, "shutdown")
-        self._disarm()
-        if self._unsub_retry is not None:
-            self._unsub_retry()
-            self._unsub_retry = None
+        async with self._lock:
+            if self.active and not self._finishing:
+                await self._async_finish_locked(ForceChargeState.ABORTED, "shutdown")
+            self._disarm()
+            if self._unsub_retry is not None:
+                self._unsub_retry()
+                self._unsub_retry = None
 
     def diagnostics(self) -> dict[str, Any]:
         return {
@@ -574,6 +611,12 @@ class ForceChargeManager:
     async def _async_finish(
         self, state: ForceChargeState, reason: str, *, restore: bool = True
     ) -> None:
+        async with self._lock:
+            await self._async_finish_locked(state, reason, restore=restore)
+
+    async def _async_finish_locked(
+        self, state: ForceChargeState, reason: str, *, restore: bool = True
+    ) -> None:
         if self.session is None or self._finishing:
             return
         self._finishing = True
@@ -588,6 +631,7 @@ class ForceChargeManager:
                     session.direction,
                 )
             await self._check_schedule(session)
+            self._check_ev_charger_mode(session)
         finally:
             self._finishing = False
         self.state = state
@@ -727,14 +771,37 @@ class ForceChargeManager:
             return 2
         raise KeyError(key)
 
-    def _bounds(self, key: str) -> tuple[float | None, float | None] | None:
+    def _bounds(
+        self, key: str, direction: Direction = Direction.CHARGE
+    ) -> tuple[float | None, float | None] | None:
         if key == "backup_reserve_soc":
             return self.controller.reserve_bounds()
         if key == "ihm_charge_power":
-            return self.controller.ihm_power_bounds()
+            low, high = self.controller.ihm_power_bounds()
+            if high is None:
+                fallback_key = (
+                    "ihm_max_discharge_power"
+                    if direction is Direction.DISCHARGE
+                    else "ihm_max_charge_power"
+                )
+                high = self.controller.value(fallback_key)
+            return (low, high)
         if key == "inverter_charge_power":
             return self.controller.inverter_power_bounds()
         return None
+
+    def _check_ev_charger_mode(self, session: Session) -> None:
+        if session.ev_charger_mode is None:
+            return
+        now = self.controller.value("ihm_charger_mode")
+        if now is not None and now != session.ev_charger_mode:
+            _LOGGER.warning(
+                "The iHM EV charger mode (8048) changed during the forced %s: "
+                "was %s, now %s. This feature does not write it",
+                session.direction,
+                session.ev_charger_mode,
+                now,
+            )
 
     async def _read_schedule(self) -> list[int] | None:
         """Inverter forced-charging schedule 33208-33219, read-only record."""

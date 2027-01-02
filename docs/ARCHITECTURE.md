@@ -1,4 +1,4 @@
-# Sungrow EMS — architecture (v0.2.9)
+# Sungrow EMS — architecture (v0.3.0)
 
 How the integration is put together, how data moves through it, and where it can fail. Every name below is a real class, function or constant in `custom_components/sungrow_ems/`.
 

@@ -1091,6 +1091,8 @@ class _PlannerSensorBase(SungrowNamedEntity, SensorEntity):
             "usable_capacity_kwh",
             "forecast_today_kwh",
             "forecast_tomorrow_kwh",
+            "forecast_remaining_today_kwh",
+            "battery_soh",
             "calibration_enabled",
             "calibration_ratio",
             "calibration_samples",

@@ -503,8 +503,10 @@ class SungrowEmsCoordinator(DataUpdateCoordinator[SungrowEmsData]):
             keys: tuple[str, ...] = ("mb_serial_number", "mb_device_type_code")
         elif self.device is Device.IHM:
             keys = ("ihm_device_type_code",)
-        else:
+        elif self.device is Device.AC22:
             keys = ("ac22_device_type_code",)
+        else:
+            return False
         for key in keys:
             prev = self._values.get(key)
             curr = new_values.get(key)

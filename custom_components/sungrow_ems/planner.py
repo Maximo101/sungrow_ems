@@ -22,6 +22,7 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from datetime import date, datetime, time as dt_time, timedelta
 import logging
+import math
 from typing import Any
 
 from homeassistant.core import CALLBACK_TYPE, Event, HomeAssistant, callback
@@ -730,7 +731,7 @@ def read_forecast_entity_kwh(
         value = float(state.state)
     except (TypeError, ValueError):
         return None
-    if value < 0:
+    if not math.isfinite(value) or value < 0:
         return None
     unit = str(state.attributes.get("unit_of_measurement") or "").strip().lower()
     if unit == "wh":
@@ -899,12 +900,20 @@ class BatteryPlanner:
     def _ev_power_w(self) -> float:
         """Live EV charger power (W), preferring direct AC22E-01 then iHM."""
         ac22 = self.runtime.ac22
-        if ac22 is not None and ac22.data is not None:
+        if (
+            ac22 is not None
+            and getattr(ac22, "last_update_success", True)
+            and ac22.data is not None
+        ):
             ac22_w = ac22.data.get_float("ac22_charging_power")
             if ac22_w is not None and ac22_w > 0:
                 return ac22_w
         ihm = self.runtime.ihm
-        if ihm is not None and ihm.data is not None:
+        if (
+            ihm is not None
+            and getattr(ihm, "last_update_success", True)
+            and ihm.data is not None
+        ):
             ihm_w = ihm.data.get_float("ihm_ev_charger_power")
             if ihm_w is not None and ihm_w > 0:
                 return ihm_w
@@ -914,11 +923,18 @@ class BatteryPlanner:
         """Instantaneous household load in kW, excluding EV charger power."""
         ev_kw = self._ev_power_w() / 1000.0
         ihm = self.runtime.ihm
-        if ihm is not None and ihm.data is not None:
+        if (
+            ihm is not None
+            and getattr(ihm, "last_update_success", True)
+            and ihm.data is not None
+        ):
             load_kw = ihm.data.get_float("ihm_total_load_power")
             if load_kw is not None:
                 return max(0.0, load_kw - ev_kw)
-        inv = self.runtime.inverter.data
+        inv_coord = self.runtime.inverter
+        inv = (
+            inv_coord.data if getattr(inv_coord, "last_update_success", True) else None
+        )
         if inv is not None:
             load_w = inv.get_float("mb_load_power")
             if load_w is not None:
@@ -936,8 +952,16 @@ class BatteryPlanner:
         float | None,
     ]:
         """Return ``(soc, capacity_kwh, min_soc, max_soc, backup_reserve_soc, soh)``."""
-        inv = self.runtime.inverter.data
-        ihm = self.runtime.ihm.data if self.runtime.ihm is not None else None
+        inv_coord = self.runtime.inverter
+        inv = (
+            inv_coord.data if getattr(inv_coord, "last_update_success", True) else None
+        )
+        ihm_coord = self.runtime.ihm
+        ihm = (
+            ihm_coord.data
+            if ihm_coord is not None and getattr(ihm_coord, "last_update_success", True)
+            else None
+        )
         soc = inv.get_float("mb_battery_soc") if inv is not None else None
         if soc is None and ihm is not None:
             soc = ihm.get_float("ihm_battery_soc")
@@ -955,8 +979,13 @@ class BatteryPlanner:
         return soc, capacity, min_soc, max_soc, reserve_soc, soh
 
     def _daily_pv_kwh(self) -> float | None:
-        inv = self.runtime.inverter.data
-        return inv.get_float("mb_daily_pv_generation") if inv is not None else None
+        inv_coord = self.runtime.inverter
+        if (
+            not getattr(inv_coord, "last_update_success", True)
+            or inv_coord.data is None
+        ):
+            return None
+        return inv_coord.data.get_float("mb_daily_pv_generation")
 
     # -- core update ---------------------------------------------------------
 
@@ -1063,6 +1092,12 @@ class BatteryPlanner:
             weekend_split=self.settings.weekend_split,
         )
         soc, capacity, min_soc, max_soc, reserve_soc, soh = self._battery_inputs()
+        # Only credit today's remaining solar once we are at or past today's
+        # solar_start: before solar_start (e.g. 00:00-08:00), refill.when is
+        # today's solar_start so all of today's solar occurs *after* refill.
+        remaining_credit = (
+            cal_remaining if local_now.time() >= self.settings.solar_start else None
+        )
         self.metrics = compute_planner_metrics(
             predicted_load_kwh=predicted_kwh,
             soc=soc,
@@ -1072,7 +1107,7 @@ class BatteryPlanner:
             backup_reserve_soc=reserve_soc,
             safety_buffer_soc=self.settings.safety_buffer_soc,
             soh=soh,
-            remaining_solar_kwh=cal_remaining,
+            remaining_solar_kwh=remaining_credit,
         )
 
         if dirty:

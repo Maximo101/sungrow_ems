@@ -83,7 +83,10 @@ class SungrowController:
                 self.writer.import_history(stored.get("targets"))
         except Exception as err:  # never let a corrupt budget store block startup
             _LOGGER.warning("Could not load persisted write budgets: %s", err)
-        await self.force_charge.async_load()
+        try:
+            await self.force_charge.async_load()
+        except Exception as err:  # never let a corrupt force-charge store block startup
+            _LOGGER.warning("Could not load persisted force-charge session: %s", err)
 
     async def async_shutdown(self) -> None:
         """Stop an active forced charge, restore settings, and flush write budgets."""
@@ -143,13 +146,16 @@ class SungrowController:
     async def async_set_backup_reserve(self, percent: float | int) -> WriteResult:
         """Write Backup reserve (HR 13100), refusing while reserve force-charge runs."""
         fc = self.force_charge
-        if fc.active and fc.session is not None and fc.session.method == Method.RESERVE:
+        if fc.session is not None and fc.session.method == Method.RESERVE:
+            msg = (
+                "a reserve-based forced charge is running; cancel it first"
+                if fc.active
+                else "a reserve-based forced charge is pending restore; wait for restore first"
+            )
             raise ServiceValidationError(
                 translation_domain=DOMAIN,
                 translation_key="force_charge_invalid",
-                translation_placeholders={
-                    "error": "a reserve-based forced charge is running; cancel it first"
-                },
+                translation_placeholders={"error": msg},
             )
         return await self.async_write(
             "backup_reserve_soc", round(percent), bounds=self.reserve_bounds()

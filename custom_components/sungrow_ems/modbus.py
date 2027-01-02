@@ -294,8 +294,8 @@ class SungrowModbusHub:
         self._plan_learned_at: dict[str, float] = {}
         # Rejected spans: (device_id, table, start, count) -> retry time (monotonic).
         self._unsupported: dict[tuple[int, Table, int, int], float] = {}
-        # Addresses that have answered at least once: (device_id, table, address).
-        self._confirmed: set[tuple[int, Table, int]] = set()
+        # Spans that have answered at least once: (device_id, table, start, count).
+        self._confirmed: set[tuple[int, Table, int, int]] = set()
         # Rejections in a row of confirmed spans: span key -> count.
         self._rejection_streak: dict[tuple[int, Table, int, int], int] = {}
 
@@ -457,6 +457,9 @@ class SungrowModbusHub:
                     self._record_error(err)
                     raise
                 last = err
+            except SungrowModbusError as err:
+                self._record_error(err)
+                raise
             else:
                 return
             if self._closed:
@@ -509,6 +512,7 @@ class SungrowModbusHub:
                 self.stats.last_request_duration = self._last_io_end - started
             if response is None:
                 self.stats.timeouts += 1
+                self._drop_client()
                 raise SungrowTimeoutError(
                     f"{self._name}: empty response to {function} @ {address}"
                 )
@@ -633,9 +637,7 @@ class SungrowModbusHub:
 
             result.requests += 1
             self._rejection_streak.pop(ukey, None)
-            self._confirmed.update(
-                (unit, block.table, address) for address in range(start, start + count)
-            )
+            self._confirmed.add(ukey)
             if self._unsupported.pop(ukey, None) is not None:
                 _LOGGER.info(
                     "%s: %s %d+%d readable again", self._name, block.name, start, count
@@ -652,24 +654,18 @@ class SungrowModbusHub:
             )
 
     def _is_transient_rejection(self, ukey: tuple[int, Table, int, int]) -> bool:
-        """True if every address of the span has answered before and it has not
-        been rejected ``CONFIRMED_REJECTIONS_BEFORE_UNSUPPORTED`` times in a row.
+        """True if this exact span has answered before and it has not been
+        rejected ``CONFIRMED_REJECTIONS_BEFORE_UNSUPPORTED`` times in a row.
 
         Counts the rejection. After the limit the span is forgotten and handled
         like a never-read span (split, then marked unsupported).
         """
-        unit, table, start, count = ukey
-        if not all(
-            (unit, table, address) in self._confirmed
-            for address in range(start, start + count)
-        ):
+        if ukey not in self._confirmed:
             return False
         streak = self._rejection_streak.get(ukey, 0) + 1
         if streak >= CONFIRMED_REJECTIONS_BEFORE_UNSUPPORTED:
             self._rejection_streak.pop(ukey, None)
-            self._confirmed.difference_update(
-                (unit, table, address) for address in range(start, start + count)
-            )
+            self._confirmed.discard(ukey)
             return False
         self._rejection_streak[ukey] = streak
         return True

@@ -130,7 +130,7 @@ class FreeEnergyTracker:
                 self.runtime.inverter.async_add_listener(self._async_handle_update)
             )
         s = self.settings
-        for target_time in (s.start, s.end, dt_time(0, 0, 0)):
+        for target_time in sorted({s.start, s.end, dt_time(0, 0, 0)}):
             unsubs.append(
                 async_track_time_change(
                     self.hass,

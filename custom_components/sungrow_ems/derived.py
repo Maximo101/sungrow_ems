@@ -580,8 +580,8 @@ def compute_derived(
         else round(max(charge_total - charge_pv, 0.0), 2)
     )
 
-    imp_c = None if imp is None else (imp if imp < max_daily else 0.0)
-    exp_c = None if exp is None else (exp if exp < max_daily else 0.0)
+    imp_c = None if (imp is None or imp >= max_daily) else imp
+    exp_c = None if (exp is None or exp >= max_daily) else exp
 
     # --- Where today's PV went: battery / home / grid (adds up to 100 %) ----
     # PV to grid comes from the iHM daily export when the iHM is there: the
@@ -2064,7 +2064,6 @@ def async_build_derived_sensors(
             reg_entry = registry.async_get(entity_id) if entity_id else None
             if reg_entry is not None and reg_entry.disabled:
                 engine.mark_ready(description.key)
-                continue
 
         component = components.get(description.key)
         match description.kind:

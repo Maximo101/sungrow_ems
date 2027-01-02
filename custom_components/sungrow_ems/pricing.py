@@ -3,7 +3,7 @@
 Enabled via the options flow (off by default). Evaluates time-of-use import
 tariffs and feed-in tariffs (including overnight windows, weekday-only peak,
 and daily kWh caps on special/free import and peak FiT windows), and exposes
-eight restart-safe sensors using Home Assistant's configured currency:
+nine restart-safe sensors using Home Assistant's configured currency:
 
   * Current electricity price  (currency/kWh, measurement)
   * Current feed-in tariff     (currency/kWh, measurement)
@@ -28,6 +28,7 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from datetime import date, datetime, time as dt_time
 import logging
+import math
 from typing import Any
 
 from homeassistant.core import CALLBACK_TYPE, Event, HomeAssistant, callback
@@ -428,9 +429,10 @@ class PricingTracker:
         if state is None or state.state in ("unknown", "unavailable", ""):
             return None
         try:
-            return float(state.state)
+            value = float(state.state)
         except (TypeError, ValueError):
             return None
+        return value if math.isfinite(value) else None
 
     @property
     def current_import_price(self) -> float:

@@ -1,14 +1,39 @@
 # Changelog
 
-## Unreleased
+## 0.3.0 (2027-01-02)
+
+First **0.3.x stable release** — a comprehensive reliability, concurrency, blueprint, planner, and dashboard card hardening pass following Home Assistant Marketplace / HACS default catalogue inclusion.
 
 ### Fixed
-- **Peak FiT blueprint dynamic throttling house-load floor (`blueprints/automation/sungrow_ems/peak_fit_surplus_export.yaml`):** Added a house-load safety floor (rounded up to the next `0.5 kW`, capped at `max_discharge_power_kw`) to `dynamic_load_throttle` so throttling trims grid export without dropping battery discharge below current house load and causing accidental peak-tariff grid import, and clarified the blueprint input descriptions.
+- **Blueprints (`free_energy_auto_charge.yaml`, `peak_fit_surplus_export.yaml`):**
+  - Fixed `free_energy_auto_charge.yaml` cap cut-off trigger by moving `active_entity`, `remaining_entity`, and `cap_margin_val` into `trigger_variables`, guarding empty/unset `remaining_entity`, checking remaining cap before starting on mid-window restarts, modernising trigger/action syntax (`min_version: 2024.10.0`), and switching to `mode: queued`.
+  - Switched `peak_fit_surplus_export.yaml` to `mode: queued` so 3-minute `throttle_check` ticks at `:00` can never silently drop `cutoff_time` (`21:00:00`) or `start_time`, and guarded `dynamic_load_throttle` against unavailable `load_power_sensor` readings.
+  - Added a house-load safety floor (rounded up to the next `0.5 kW`, capped at `max_discharge_power_kw`) to `dynamic_load_throttle` so throttling trims grid export without dropping battery discharge below current house load and causing accidental peak-tariff grid import, and clarified the blueprint input descriptions.
+- **Control & write safety (`force_charge.py`, `controller.py`, `select.py`, `writer.py`):**
+  - Serialised `ForceChargeManager` transitions (`async_start`, `async_set_power`, `async_cancel`, `_async_finish`, `async_shutdown`, `async_load`) with a single `asyncio.Lock` so concurrent calls cannot race and `async_shutdown()` always waits for an in-flight restore before Modbus sockets close.
+  - Refused new forced charge/discharge starts and conflicting manual reserve/EMS writes while `restore_pending` is active so original pre-session settings are never overwritten.
+  - Handled `WriteRefused` during `async_start()` cleanly (raising `ServiceValidationError` and resetting to `idle` without a bogus restore cycle when nothing went on the wire), added fallback upper power bounds in `async_set_power()`, rounded `reserve` target SoC before the already-at-target check, required known Min SoC / Backup reserve before forced discharge, logged EV charger mode changes during sessions, wrapped `force_charge.async_load()` against corrupt storage, updated `SafeWriter` to use its injected `wall_clock` in `export_history()`/`import_history()`, and cleaned up leftover v0.2.9 unverified-option error text.
+- **Overnight Planner, Pricing, Free Energy, Derived & PVOutput (`planner.py`, `pricing.py`, `free_energy.py`, `derived.py`, `sensor.py`, `binary_sensor.py`, `pvoutput.py`):**
+  - Fixed `BatteryPlanner` pre-dawn credit bug so `forecast_remaining_today` is only credited at or after today's `solar_start` (no longer zeroing out pre-dawn dark-hours load between `00:00` and `solar_start`).
+  - Checked `coordinator.last_update_success` in `BatteryPlanner` so offline devices cannot feed frozen load into the hourly EMA.
+  - Guarded external forecast and pricing entity reads with `math.isfinite()` so `NaN`/`inf` states cannot poison cumulative pricing totals or planner metrics.
+  - Kept disabled stateful derived sensors registered (instead of skipping them on setup) so re-enabling them in the UI works without a reload, and returned `None` instead of `0.0` when daily import/export exceeds `max_daily`.
+  - Gated `FreeEnergyActiveBinarySensor.available` on `tracker.is_ready` to prevent startup flicker, deduplicated midnight time-change callbacks in `free_energy.py`, and added `forecast_remaining_today_kwh` and `battery_soh` to `_PlannerSensorBase._unrecorded_attributes`.
+  - Allowed `0.0 %` battery SoC in PVOutput `b2`, added `daily_pv_export` fallback for inverter-only daily `addoutput` uploads, and guarded `_reset_header()` against malformed timestamps.
+- **Modbus, Config Flow & Diagnostics (`modbus.py`, `config_flow.py`, `diagnostics.py`, `coordinator.py`, `__init__.py`):**
+  - Tracked exact `(unit, table, start, count)` spans in `SungrowModbusHub._confirmed` so contiguous split blocks never suffer a 10-poll transient-rejection outage every 6 hours after `plan_reset`.
+  - Recorded write timeouts/connection errors in `hub.stats` and dropped the client on empty (`None`) write responses.
+  - Hardened `_scrub_hosts()` in `diagnostics.py` to redact longest-first (preventing IP prefix leakage), scrub private IPv4 literals from error strings even when hostnames are configured, and traverse tuples.
+  - Improved `reconfigure` / `reconfigure_replaced` to store `replaced_serial`, update the entry title on inverter replacement, reuse existing hubs on unit-ID changes, reject whitespace-only hosts cleanly, validate battery stack unit IDs against conflicts in Options, and implemented `async_remove_config_entry_device` so disabled optional devices can be deleted from the UI.
+- **Built-in Lovelace cards (`frontend/sungrow-ems-cards.js`):**
+  - Fixed `Phase Loads` card so `exclude_ev` switches to EV-excluded house-power entities even when default backup-power entities were pre-populated by the UI picker.
+  - Added monotonic request sequencing (`_fetchSeq`) to *Energy Analysis*, *Energy Breakdown*, and *Energy Distribution* so rapid range switches or config edits never drop requests or render stale data.
+  - Added `Wh`/`MWh` → `kWh` conversion and DST-safe calendar bucket boundaries in *Energy Breakdown*, `kW` → `W` conversion + `export_power` sign inversion + midnight-rollover filtering in *Energy Analysis*, and complete attribute change signatures in *Electricity Cost*, *Overnight Planner*, and *Free Energy Window*.
 
 ### Documentation
-- **Streamlined `README.md` and extracted dedicated guides (`docs/CONTROL.md`, `docs/KNOWN_LIMITATIONS.md`, `docs/DEVELOPMENT.md`):** Condensed *What's new - Latest* into a single summary paragraph covering additions since v0.2.0 (ready for v0.3.x entries), moved *Features* above *Read-only by default* and *Tested hardware* below *Troubleshooting*, moved full Control (with screenshot), Known limitations, and Development details into dedicated `docs/` guides linked from *Documentation*.
+- **Streamlined `README.md` and extracted dedicated guides (`docs/CONTROL.md`, `docs/KNOWN_LIMITATIONS.md`, `docs/DEVELOPMENT.md`):** Condensed *What's new - Latest* into a summary covering v0.2.x and v0.3.0, moved *Features* above *Read-only by default* and *Tested hardware* below *Troubleshooting*, and moved full Control, Known limitations, and Development details into dedicated `docs/` guides.
 - **Marketplace / HACS default installation (`README.md`):** Updated installation instructions and HACS badge to lead with searching for **Sungrow EMS** directly in Home Assistant Marketplace / HACS (now in the default catalogue), keeping custom-repository steps as a collapsible fallback.
-- **Full v0.2.9 docs alignment (`README.md`, `docs/ENTITIES_MAP.md`, `docs/ARCHITECTURE.md`, `docs/WRITE_CANDIDATES.md`):** Updated docs to v0.2.9, added Channel 2 meter (`IR 13200–13207`) and optional **Battery** / **Battery 2** stack (`IR 10741–10749`) tables and architecture diagrams, updated config entry version (`1.5`), numeric duration battery time estimates, `Dynamic` tariff period, `inv_ch2_meter` skipped-block entries, and removed stale references to retired unverified controls.
+- **Full docs alignment (`README.md`, `docs/ENTITIES_MAP.md`, `docs/ARCHITECTURE.md`, `docs/WRITE_CANDIDATES.md`):** Updated docs for Channel 2 meter (`IR 13200–13207`), optional **Battery** / **Battery 2** stacks (`IR 10741–10749`), config entry version (`1.5`), numeric duration battery time estimates, `Dynamic` tariff period, and removed stale references to retired unverified controls.
 
 ## 0.2.9 (2026-12-29)
 

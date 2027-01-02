@@ -6,8 +6,8 @@ Read-only by default: the integration polls input and holding registers
 Control is opt-in ("Enable control" in the options, off by default). Then a
 small, allowlisted set of settings can be written through one guarded path
 (``writer.SafeWriter``): Backup reserve, iHM energy management mode, EV
-charger mode, AC22 charge current (unverified), and a forced charge to a
-target SoC that restores every setting afterwards (``force_charge.py``).
+charger mode, and guarded forced charge / forced discharge to a target SoC
+that restores every setting afterwards (``force_charge.py``).
 With control off there are no control entities and the control actions
 refuse to run.
 
@@ -37,7 +37,11 @@ from homeassistant.exceptions import (
     HomeAssistantError,
     ServiceValidationError,
 )
-from homeassistant.helpers import config_validation as cv, entity_registry as er
+from homeassistant.helpers import (
+    config_validation as cv,
+    device_registry as dr,
+    entity_registry as er,
+)
 from homeassistant.helpers.typing import ConfigType
 import voluptuous as vol
 
@@ -890,6 +894,23 @@ def _remove_stale_battery_entities(
             )
             if entity_id is not None:
                 registry.async_remove(entity_id)
+
+
+async def async_remove_config_entry_device(
+    hass: HomeAssistant,
+    config_entry: SungrowEmsConfigEntry,
+    device_entry: dr.DeviceEntry,
+) -> bool:
+    """Allow deleting a device only when it is no longer active on this entry."""
+    runtime = getattr(config_entry, "runtime_data", None)
+    if runtime is None:
+        return True
+    active_identifiers = {
+        ident
+        for coord in runtime.coordinators
+        for ident in (coord.device_info.get("identifiers") or ())
+    }
+    return not bool(device_entry.identifiers & active_identifiers)
 
 
 def _enable_three_phase_entities_once(

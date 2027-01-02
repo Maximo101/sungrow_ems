@@ -122,12 +122,15 @@ class CodeSelect(SungrowEmsEntity, SelectEntity):
                 translation_key="write_refused",
                 translation_placeholders={"error": f"unknown option {option}"},
             )
-        if self._write_key == "ihm_ems_mode" and self._controller.force_charge.active:
+        fc = self._controller.force_charge
+        if self._write_key == "ihm_ems_mode" and (
+            fc.active or (fc.session is not None and fc.session.restore_pending)
+        ):
             raise ServiceValidationError(
                 translation_domain=DOMAIN,
                 translation_key="force_charge_invalid",
                 translation_placeholders={
-                    "error": "a forced charge or discharge controls the EMS mode; cancel it first"
+                    "error": "a forced charge or discharge controls the EMS mode (or restore is pending); cancel or wait for restore first"
                 },
             )
         await self._controller.async_write(self._write_key, code)

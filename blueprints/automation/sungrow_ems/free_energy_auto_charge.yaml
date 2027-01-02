@@ -6,6 +6,8 @@ blueprint:
     reached or the window ends. Requires Enable control and the Free-energy
     window tracker.
   domain: automation
+  homeassistant:
+    min_version: 2024.10.0
   source_url: https://github.com/Maximo101/sungrow_ems/blob/main/blueprints/automation/sungrow_ems/free_energy_auto_charge.yaml
   input:
     free_energy_active_sensor:
@@ -96,8 +98,14 @@ blueprint:
       selector:
         action:
 
-mode: single
+mode: queued
+max: 4
 max_exceeded: silent
+
+trigger_variables:
+  active_entity: !input free_energy_active_sensor
+  remaining_entity: !input free_energy_remaining_sensor
+  cap_margin_val: !input cap_margin_kwh
 
 variables:
   active_entity: !input free_energy_active_sensor
@@ -108,34 +116,45 @@ variables:
   cap_margin_val: !input cap_margin_kwh
   notify_target: !input notify_action
 
-trigger:
-  - platform: state
+triggers:
+  - trigger: state
     id: window_start
     entity_id: !input free_energy_active_sensor
     to: "on"
     for:
       minutes: !input start_delay_minutes
-  - platform: state
+  - trigger: state
     id: window_end
     entity_id: !input free_energy_active_sensor
     from: "on"
     to: "off"
-  - platform: template
+  - trigger: template
     id: cap_margin
     value_template: >-
-      {% set rem = states(remaining_entity) | float(-1) %}
-      {{ remaining_entity | length > 0
-         and is_state(active_entity, 'on')
-         and rem >= 0
-         and rem < (cap_margin_val | float(2.0)) }}
+      {% if remaining_entity | default('') | string | trim != '' %}
+        {% set rem = states(remaining_entity) | float(-1) %}
+        {{ is_state(active_entity, 'on')
+           and rem >= 0
+           and rem < (cap_margin_val | float(2.0)) }}
+      {% else %}
+        false
+      {% endif %}
 
-action:
+actions:
   - choose:
       - conditions:
           - condition: trigger
             id: window_start
           - condition: template
             value_template: "{{ states(fc_state_entity) != 'charging' }}"
+          - condition: template
+            value_template: >-
+              {% if remaining_entity | default('') | string | trim != '' %}
+                {% set rem = states(remaining_entity) | float(-1) %}
+                {{ rem < 0 or rem >= (cap_margin_val | float(2.0)) }}
+              {% else %}
+                true
+              {% endif %}
         sequence:
           - choose:
               - conditions:

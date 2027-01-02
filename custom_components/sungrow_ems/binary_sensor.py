@@ -358,7 +358,7 @@ class FreeEnergyActiveBinarySensor(SungrowNamedEntity, BinarySensorEntity):
 
     @property
     def available(self) -> bool:
-        return True
+        return self._tracker.is_ready
 
     @property
     def is_on(self) -> bool:

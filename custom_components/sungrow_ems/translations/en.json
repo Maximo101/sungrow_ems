@@ -169,7 +169,8 @@
       "pvoutput_invalid_system": "PVOutput did not accept the system ID.",
       "pvoutput_cannot_connect": "Could not reach pvoutput.org. Check the internet connection of Home Assistant.",
       "pvoutput_donation_not_active": "PVOutput reports that this API key is not in donation mode (60 requests per hour). Choose \"Free account\", or donate on pvoutput.org first.",
-      "free_energy_same_time": "Window start and end must be different times."
+      "free_energy_same_time": "Window start and end must be different times.",
+      "battery_unit_conflict": "Battery stack unit IDs must be different from each other and from the inverter unit ID."
     },
     "abort": {
       "already_configured": "This inverter is already configured.",
@@ -410,7 +411,8 @@
       "pvoutput_invalid_system": "PVOutput did not accept the system ID.",
       "pvoutput_cannot_connect": "Could not reach pvoutput.org. Check the internet connection of Home Assistant.",
       "pvoutput_donation_not_active": "PVOutput reports that this API key is not in donation mode (60 requests per hour). Choose \"Free account\", or donate on pvoutput.org first.",
-      "free_energy_same_time": "Window start and end must be different times."
+      "free_energy_same_time": "Window start and end must be different times.",
+      "battery_unit_conflict": "Battery stack unit IDs must be different from each other and from the inverter unit ID."
     }
   },
   "selector": {
